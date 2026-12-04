@@ -25,7 +25,7 @@ export interface Kit {
 }
 
 const hostMessages = defineTranslations({
-  resources: { en: { name: "SkillLibrary" } },
+  resources: { en: { name: "Skill Lib" } },
 });
 
 const KitContext = createContext<Kit | null>(null);

@@ -1,4 +1,4 @@
-# SkillLibrary for Paseo
+# Skill Lib for Paseo
 
 [English](README.md)
 
@@ -59,7 +59,7 @@ paseo plugin add . --id skills-sh-dev
 
 ## 关于命名
 
-插件对外名为 **SkillLibrary**，但注册表 ID、包名与配置目录仍沿用 `skills-sh`。修改 ID 会使既有安装、跟踪记录与设置全部脱钩。
+插件对外名为 **Skill Lib**，但注册表 ID、包名与配置目录仍沿用 `skills-sh`。修改 ID 会使既有安装、跟踪记录与设置全部脱钩。
 
 ## 许可证
 

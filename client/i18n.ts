@@ -3,7 +3,7 @@ import type { LanguageChoice } from "../shared/contracts";
 export type Lang = "en" | "zh-CN";
 
 const en = {
-  "app.name": "SkillLibrary",
+  "app.name": "Skill Lib",
   "tab.discover": "Discover",
   "tab.add": "Add by URL",
   "tab.installed": "Installed",
@@ -189,7 +189,7 @@ const en = {
 export type MessageKey = keyof typeof en;
 
 const zhCN: Record<MessageKey, string> = {
-  "app.name": "SkillLibrary",
+  "app.name": "Skill Lib",
   "tab.discover": "发现搜索",
   "tab.add": "地址添加",
   "tab.installed": "已下载",
