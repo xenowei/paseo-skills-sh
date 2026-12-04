@@ -1,7 +1,7 @@
 {
   "name": "paseo-skills-sh",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Search skills.sh, download skills into custom directories with tracked Git metadata, and watch for upstream updates.",
   "license": "MIT",
   "repository": {
