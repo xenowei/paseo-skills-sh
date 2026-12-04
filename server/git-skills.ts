@@ -492,7 +492,10 @@ export async function resolveSkillInClone(
 ): Promise<ResolvedSkillInRepo> {
   const skillPaths = await listSkillMdPaths(repoDir, env?.gitTimeoutMs);
   if (skillPaths.length === 0) {
-    throw new Error(`No SKILL.md found in repository ${source}`);
+    throw new Error(
+      `Repository ${source} has no SKILL.md on its default branch, so "${skillId}" cannot be fetched from it. ` +
+        `The upstream may have moved its skills to another repository. Search skills.sh for "${skillId}" and pick another source.`,
+    );
   }
 
   const targetLooses = [skillId, skillName]
@@ -563,7 +566,12 @@ export async function resolveSkillInClone(
   }
 
   if (!best) {
-    throw new Error(`Could not locate skill "${skillId}" in ${source}`);
+    const known = [...new Set(candidates.map((c) => c.dirName).filter(Boolean))].sort();
+    const shown = known.slice(0, 12);
+    const list = shown.length
+      ? ` Available skills: ${shown.join(", ")}${known.length > shown.length ? ", …" : ""}.`
+      : "";
+    throw new Error(`Could not locate skill "${skillId}" in ${source}.${list}`);
   }
 
   const treeSha = await treeShaForSubpath(repoDir, best.subpath, env?.gitTimeoutMs);

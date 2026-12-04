@@ -298,4 +298,38 @@ describe("git-skills download, preview, symlink preservation, and safety", () =>
     assert.notEqual(alphaTree2, alphaTree1);
     assert.equal(betaTree2, betaTree1);
   });
+
+  it("explains that a repository without SKILL.md has likely moved its skills", async () => {
+    const { env } = await createLocalBareRepo({
+      "README.md": "# Config only\n",
+      "opencode.json": "{}\n",
+    });
+
+    await assert.rejects(
+      () => previewRemoteSkill({ source: "flpbalada/my-opencode-config", skillId: "fogg-behavior-model" }, env),
+      (error: Error) => {
+        assert.match(error.message, /has no SKILL\.md on its default branch/);
+        assert.match(error.message, /flpbalada\/my-opencode-config/);
+        assert.match(error.message, /fogg-behavior-model/);
+        assert.match(error.message, /another source/);
+        return true;
+      },
+    );
+  });
+
+  it("lists the available skills when the requested skill is missing", async () => {
+    const { env } = await createLocalBareRepo({
+      "skills/alpha/SKILL.md": "---\nname: alpha\n---\nAlpha",
+      "skills/beta/SKILL.md": "---\nname: beta\n---\nBeta",
+    });
+
+    await assert.rejects(
+      () => previewRemoteSkill({ source: "flpbalada/fb-skills", skillId: "fogg-behavior-model" }, env),
+      (error: Error) => {
+        assert.match(error.message, /Could not locate skill "fogg-behavior-model"/);
+        assert.match(error.message, /Available skills: alpha, beta\./);
+        return true;
+      },
+    );
+  });
 });
