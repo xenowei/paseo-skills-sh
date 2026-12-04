@@ -1,12 +1,12 @@
 {
   "id": "skills-sh",
-  "name": "Skills.sh",
-  "description": "Search skills.sh, download skills into custom directories with tracked Git metadata, and watch for upstream updates.",
+  "name": "Skill Library",
+  "description": "Search skills.sh and SkillsMP, download skills into custom directories with tracked Git metadata, add any GitHub folder by URL, and watch for upstream updates.",
   "icon": "assets/icon.png",
   "translations": {
     "zh-CN": {
-      "name": "Skills.sh",
-      "description": "搜索 skills.sh、下载 Skill 到自定义目录（可配合 Skill Hub），记录源仓库、子路径与 commit SHA，并定时检查上游更新。"
+      "name": "Skill Library",
+      "description": "搜索 skills.sh 与 SkillsMP，下载 Skill 到自定义目录（可配合 Skill Hub），支持直接粘贴 GitHub 地址添加 Skill，记录源仓库、分支、子路径与 commit SHA，并定时检查上游更新。"
     }
   },
   "media": [

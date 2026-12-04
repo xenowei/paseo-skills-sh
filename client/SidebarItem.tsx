@@ -17,7 +17,7 @@ export function SkillsShSidebarItem({
   return (
     <SidebarRow
       icon="Store"
-      label="Skills.sh"
+      label="Skill Library"
       active={currentScreen?.screenId === "main"}
       onPress={() => openScreen({ screenId: "main" })}
       trailing={
