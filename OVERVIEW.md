@@ -1,4 +1,4 @@
-Skill Library brings skill discovery and download into Paseo's sidebar. It searches two public catalogs, installs the skill you pick into a folder you choose on the daemon host, tracks the exact Git provenance, adds any GitHub folder by URL, and checks upstream repositories for updates on a schedule.
+SkillLibrary brings skill discovery and download into Paseo's sidebar. It searches two public catalogs, installs the skill you pick into a folder you choose on the daemon host, tracks the exact Git provenance, adds any GitHub folder by URL, and checks upstream repositories for updates on a schedule.
 
 ## How it works
 

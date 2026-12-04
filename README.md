@@ -1,4 +1,4 @@
-# Skill Library for Paseo
+# SkillLibrary for Paseo
 
 [简体中文说明](README.zh-CN.md)
 
@@ -59,7 +59,7 @@ paseo plugin add . --id skills-sh-dev
 
 ## Naming
 
-The plugin ships as **Skill Library**, but its registry id, package name and config directory keep the original `skills-sh` slug. Renaming the id would strand existing installs, their track records and their settings.
+The plugin ships as **SkillLibrary**, but its registry id, package name and config directory keep the original `skills-sh` slug. Renaming the id would strand existing installs, their track records and their settings.
 
 ## License
 
