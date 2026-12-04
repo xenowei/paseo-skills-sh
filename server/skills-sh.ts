@@ -37,6 +37,7 @@ function normalizeSearchItems(rawSkills: unknown, limit: number): SearchSkill[] 
       skillId,
       name,
       installs,
+      origin: "skills-sh",
     });
     if (results.length >= limit) break;
   }

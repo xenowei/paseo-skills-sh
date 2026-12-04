@@ -29,6 +29,7 @@ import {
 } from "./server/git-skills";
 import { completePath } from "./server/path-complete";
 import { searchSkills } from "./server/skills-sh";
+import { searchSkillsMp } from "./server/skillsmp";
 import { createPluginStore, defaultDataDir } from "./server/store";
 import { createUpdateScheduler } from "./server/updater";
 
@@ -124,9 +125,27 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
 
-  server.handle(searchRpc, ({ query, limit, browse }) =>
-    searchSkills({ query, limit, browse }),
-  );
+  server.handle(searchRpc, async ({ query, limit, browse, origin }) => {
+    if (origin === "skillsmp") {
+      const { config } = await store.readConfigState();
+      // SkillsMP rejects calls without `q` or `creator`; there is no browse list to fall back on.
+      if (query.trim().length < 2) {
+        return { query, mode: "search" as const, skills: [] };
+      }
+      const result = await searchSkillsMp({
+        query,
+        limit: Math.min(limit, 50),
+        apiKey: config.skillsmpApiKey,
+      });
+      return {
+        query,
+        mode: "search" as const,
+        skills: result.skills,
+        durationMs: result.durationMs,
+      };
+    }
+    return searchSkills({ query, limit, browse });
+  });
 
   server.handle(previewRpc, ({ source, skillId, name, branch }) =>
     previewRemoteSkill({ source, skillId, name, branch }),
@@ -179,6 +198,7 @@ export default function contribute(server: PluginServerContext) {
         source: input.source,
         skillId: input.skillId,
         name: input.name,
+        subpath: input.subpath,
         targetDir: input.targetDir,
         dirName: input.dirName,
         overwrite: input.overwrite,

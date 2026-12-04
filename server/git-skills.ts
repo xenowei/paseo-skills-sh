@@ -628,6 +628,41 @@ function buildSpeculativePaths(skillId: string, skillName?: string): string[] {
 }
 
 /**
+ * Resolves a catalog-reported subpath without guessing by name. Falls back to name matching at
+ * the call site when the folder has no SKILL.md (e.g. the catalog points at a nested dir).
+ */
+async function resolveKnownSubpath(
+  repoDir: string,
+  source: string,
+  skillId: string,
+  subpath: string,
+  env?: GitSkillEnv,
+): Promise<ResolvedSkillInRepo> {
+  const commitSha = (await runGit(["-C", repoDir, "rev-parse", "HEAD"], {
+    timeoutMs: env?.gitTimeoutMs,
+  })).trim();
+  const markdown = await readSkillMdText(repoDir, source, commitSha, `${subpath}/SKILL.md`, env);
+  if (markdown === null) {
+    throw new Error(`No SKILL.md at ${subpath} in ${source}`);
+  }
+  const treeSha = await treeShaForSubpath(repoDir, subpath, env?.gitTimeoutMs);
+  if (!treeSha) {
+    throw new Error(`Failed to resolve Git tree SHA for ${subpath} in ${source}`);
+  }
+  const fm = parseFrontmatter(markdown);
+  const capped = capMarkdown(markdown);
+  return {
+    subpath,
+    dirName: basename(subpath),
+    treeSha,
+    frontmatterName: fm.name || skillId,
+    description: fm.description,
+    body: capped.body,
+    truncated: capped.truncated,
+  };
+}
+
+/**
  * Fetches remote skill metadata and SKILL.md preview, using fast parallel raw probes when possible
  * and falling back to a blobless shallow clone.
  */
@@ -849,6 +884,8 @@ export async function downloadSkill(
     source: string;
     skillId: string;
     name?: string;
+    /** Exact folder from a catalog result; skips name-based discovery when it has SKILL.md. */
+    subpath?: string;
     targetDir: string;
     dirName?: string;
     overwrite: boolean;
@@ -875,14 +912,28 @@ export async function downloadSkill(
 
   try {
     await cloneBloblessNoCheckout(input.source, head.branch, tmpDir, env);
-    const resolved = await resolveSkillInClone(
-      tmpDir,
-      input.source,
-      head.commitSha,
-      input.skillId,
-      input.name,
-      env,
-    );
+    const pinnedSubpath = input.subpath?.replace(/^\/+|\/+$/g, "");
+    const resolved =
+      pinnedSubpath && pinnedSubpath !== "."
+        ? await resolveKnownSubpath(tmpDir, input.source, input.skillId, pinnedSubpath, env)
+            .catch(() =>
+              resolveSkillInClone(
+                tmpDir,
+                input.source,
+                head.commitSha,
+                input.skillId,
+                input.name,
+                env,
+              ),
+            )
+        : await resolveSkillInClone(
+            tmpDir,
+            input.source,
+            head.commitSha,
+            input.skillId,
+            input.name,
+            env,
+          );
 
     const chosenDirName =
       input.dirName && input.dirName.trim() ? input.dirName.trim() : resolved.dirName;

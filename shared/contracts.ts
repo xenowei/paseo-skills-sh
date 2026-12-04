@@ -29,6 +29,8 @@ export const pluginConfigSchema = z.object({
   trackMode: trackModeSchema.default("subpath"),
   notifyOnUpdate: z.boolean().default(true),
   language: languageChoiceSchema.default("system"),
+  /** Optional SkillsMP account key (sk_live_…); stored in the plugin config file. */
+  skillsmpApiKey: z.string().default(""),
 });
 export type PluginConfig = z.infer<typeof pluginConfigSchema>;
 
@@ -93,6 +95,11 @@ export const searchSkillSchema = z.object({
   skillId: z.string(),
   name: z.string(),
   installs: z.number().int().nonnegative(),
+  /** Where the result came from; `installs` is a star count when the origin is SkillsMP. */
+  origin: z.enum(["skills-sh", "skillsmp"]).default("skills-sh"),
+  stars: z.number().int().nonnegative().optional(),
+  /** Repository-relative folder of SKILL.md when the catalog reports it. */
+  subpath: z.string().optional(),
 });
 export type SearchSkill = z.infer<typeof searchSkillSchema>;
 
@@ -183,6 +190,7 @@ export const searchRpc = defineRpc({
     query: z.string().max(200),
     limit: z.number().int().min(1).max(100).default(30),
     browse: z.enum(["trending", "all-time"]).default("trending"),
+    origin: z.enum(["skills-sh", "skillsmp"]).default("skills-sh"),
   }),
   output: z.object({
     query: z.string(),
@@ -222,6 +230,7 @@ export const downloadRpc = defineRpc({
     skillId: z.string(),
     name: z.string().optional(),
     installs: z.number().int().nonnegative().optional(),
+    subpath: z.string().optional(),
     targetDir: z.string().min(1),
     dirName: z.string().optional(),
     overwrite: z.boolean().default(false),

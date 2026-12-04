@@ -1,9 +1,11 @@
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  addFromGithubUrlRpc,
   checkUpdatesRpc,
   configWriteRpc,
   downloadRpc,
+  inspectGithubUrlRpc,
   type PluginSnapshot,
   removeSkillRpc,
   setSkillAutoUpdateRpc,
@@ -97,6 +99,24 @@ export function useRemoveSkillMutation() {
     mutationFn: removeSkill,
     onSuccess(result) {
       queryClient.setQueryData<PluginSnapshot>(STATE_QUERY_KEY, result.snapshot);
+    },
+  });
+}
+
+export function useInspectGithubUrlMutation() {
+  const inspect = useRpc(inspectGithubUrlRpc);
+  return useMutation({ mutationFn: inspect });
+}
+
+export function useAddFromGithubUrlMutation() {
+  const queryClient = useQueryClient();
+  const addFromUrl = useRpc(addFromGithubUrlRpc);
+  return useMutation({
+    mutationFn: addFromUrl,
+    onSuccess(result) {
+      if (result.status === "downloaded") {
+        queryClient.setQueryData<PluginSnapshot>(STATE_QUERY_KEY, result.snapshot);
+      }
     },
   });
 }

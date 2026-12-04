@@ -42,6 +42,19 @@ import {
 
 const QUICK_TAGS = ["paseo", "react", "typescript", "design", "python", "testing"] as const;
 
+/**
+ * SkillsMP lists re-uploaded copies next to originals. A copy usually keeps the original
+ * repository in its folder path (e.g. `skills/flpbalada--my-opencode-config--fogg`), so the
+ * folder mentioning another repository is a useful, cheap signal.
+ */
+function isLikelyCopy(item: SearchSkill): boolean {
+  const folder = item.skillId.toLowerCase();
+  const repo = item.source.toLowerCase();
+  const match = /([a-z0-9-]+)--([a-z0-9._-]+)--/.exec(folder);
+  if (!match) return false;
+  return match[1] !== repo.split("/")[0];
+}
+
 function looksValidTargetPath(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
@@ -67,6 +80,7 @@ export function DiscoverTab() {
   const [inputText, setInputText] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [browseKind, setBrowseKind] = useState<"trending" | "all-time">("trending");
+  const [origin, setOrigin] = useState<"skills-sh" | "skillsmp">("skills-sh");
 
   const [previewTarget, setPreviewTarget] = useState<SearchSkill | null>(null);
   const [downloadTarget, setDownloadTarget] = useState<{
@@ -83,14 +97,17 @@ export function DiscoverTab() {
 
   const activeQuery = debouncedQuery;
   const searchQuery = useQuery({
-    queryKey: ["skillsSh", "search", activeQuery, browseKind],
+    queryKey: ["skillsSh", "search", origin, activeQuery, browseKind],
     queryFn: () =>
       search({
         query: activeQuery,
         limit: 40,
         browse: browseKind,
+        origin,
       }),
     staleTime: 60_000,
+    // SkillsMP charges a daily quota per call, so short queries stay local.
+    enabled: origin === "skillsmp" ? activeQuery.length >= 2 : true,
   });
 
   const previewQuery = useQuery({
@@ -148,9 +165,25 @@ export function DiscoverTab() {
   }
 
   const skills = searchQuery.data?.skills ?? [];
+  const isLoadingList = searchQuery.isLoading;
 
   return (
     <View style={{ flex: 1, minHeight: 0, gap: 12 }}>
+      {/* Source selector */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("discover.source")}:</Text>
+        <Chip
+          label={t("discover.sourceSkillsSh")}
+          active={origin === "skills-sh"}
+          onPress={() => setOrigin("skills-sh")}
+        />
+        <Chip
+          label={t("discover.sourceSkillsMp")}
+          active={origin === "skillsmp"}
+          onPress={() => setOrigin("skillsmp")}
+        />
+      </View>
+
       {/* Search bar */}
       <View
         style={{
@@ -211,8 +244,8 @@ export function DiscoverTab() {
         />
       </View>
 
-      {/* Browse tabs & quick tags when not searching */}
-      {activeQuery.length < 2 ? (
+      {/* Browse tabs & quick tags when not searching (skills.sh only: SkillsMP has no browse list) */}
+      {activeQuery.length < 2 && origin === "skills-sh" ? (
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Chip
@@ -264,14 +297,22 @@ export function DiscoverTab() {
         />
       ) : null}
 
-      {searchQuery.isLoading ? (
+      {isLoadingList ? (
         <View style={{ flex: 1, minHeight: 160 }}>
           <Loading />
         </View>
       ) : skills.length === 0 ? (
         <EmptyState
           icon="SearchX"
-          title={activeQuery.length >= 2 ? t("discover.emptySearch") : t("discover.emptyBrowse")}
+          title={
+            origin === "skillsmp"
+              ? activeQuery.length >= 2
+                ? t("discover.emptySearchMp")
+                : t("discover.emptyMp")
+              : activeQuery.length >= 2
+                ? t("discover.emptySearch")
+                : t("discover.emptyBrowse")
+          }
         />
       ) : (
         <FlatList
@@ -316,6 +357,12 @@ export function DiscoverTab() {
                           {item.skillId}
                         </Text>
                       ) : null}
+                      {item.origin === "skillsmp" ? (
+                        <Badge tone="info" label={t("discover.sourceSkillsMp")} />
+                      ) : null}
+                      {isLikelyCopy(item) ? (
+                        <Badge tone="warning" icon="TriangleAlert" label={t("discover.likelyCopy")} />
+                      ) : null}
                       {firstMatch ? (
                         <Badge
                           tone={
@@ -344,12 +391,21 @@ export function DiscoverTab() {
                           {item.source}
                         </Text>
                       </View>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                        <Icon name="Flame" size={12} color={colors.foregroundMuted} />
-                        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-                          {t("discover.installs", { count: formatInstalls(item.installs) })}
-                        </Text>
-                      </View>
+                      {item.origin === "skillsmp" ? (
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                          <Icon name="Star" size={12} color={colors.foregroundMuted} />
+                          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+                            {t("discover.stars", { count: formatInstalls(item.stars ?? 0) })}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                          <Icon name="Flame" size={12} color={colors.foregroundMuted} />
+                          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+                            {t("discover.installs", { count: formatInstalls(item.installs) })}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                   </View>
 
@@ -563,6 +619,7 @@ function DownloadModal({
     skillId: string;
     name?: string;
     installs?: number;
+    subpath?: string;
     targetDir: string;
     dirName?: string;
     overwrite: boolean;
@@ -595,6 +652,7 @@ function DownloadModal({
         skillId: skill.skillId,
         name: skill.name,
         installs: skill.installs,
+        subpath: skill.subpath,
         targetDir: targetDir.trim(),
         dirName: trimmedDirName,
         overwrite,

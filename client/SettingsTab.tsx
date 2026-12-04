@@ -8,8 +8,9 @@ import {
   SettingsSwitch,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Text, View } from "react-native";
+import { TextInput } from "@getpaseo/plugin/client/ui";
 import {
   CHECK_INTERVAL_OPTIONS,
   type LanguageChoice,
@@ -84,13 +85,14 @@ function SectionHeader({
 }
 
 export function SettingsTab() {
-  const { t, home } = useKit();
+  const { colors, t, home } = useKit();
   const toast = useToast();
   const state = usePluginState();
   const configMutation = useConfigMutation();
   const checkUpdates = useCheckUpdatesMutation();
 
   const [addOpen, setAddOpen] = useState(false);
+  const [skillsMpKey, setSkillsMpKey] = useState("");
 
   const snapshot = state.data;
   if (state.isLoading || !snapshot) {
@@ -99,6 +101,11 @@ export function SettingsTab() {
 
   const config = snapshot.config;
   const hubSet = new Set(snapshot.skillHubSources);
+
+  // Seed the key field once state arrives; later saves keep it in step.
+  useEffect(() => {
+    setSkillsMpKey(snapshot.config.skillsmpApiKey);
+  }, [snapshot.configRevision, snapshot.config.skillsmpApiKey]);
 
   async function saveConfig(next: PluginConfig, showToast = false): Promise<boolean> {
     if (!snapshot) return false;
@@ -270,6 +277,57 @@ export function SettingsTab() {
               void saveConfig({ ...config, notifyOnUpdate }, true)
             }
           />
+
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
+              {t("settings.skillsMpLabel")}
+            </Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+              {t("settings.skillsMpHint")}
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <TextInput
+                value={skillsMpKey}
+                onChangeText={setSkillsMpKey}
+                placeholder={t("settings.skillsMpPlaceholder")}
+                placeholderTextColor={colors.foregroundMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                editable={!configMutation.isPending}
+                style={{
+                  flex: 1,
+                  color: colors.foreground,
+                  fontSize: 13,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  borderRadius: 8,
+                  backgroundColor: colors.surface1,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                }}
+              />
+              <Button
+                icon="KeyRound"
+                label={t("settings.skillsMpSave")}
+                disabled={configMutation.isPending || skillsMpKey.trim() === config.skillsmpApiKey}
+                onPress={() => {
+                  void saveConfig({ ...config, skillsmpApiKey: skillsMpKey.trim() }, true);
+                }}
+              />
+              {config.skillsmpApiKey ? (
+                <Button
+                  icon="Trash2"
+                  label={t("settings.skillsMpCleared")}
+                  disabled={configMutation.isPending}
+                  onPress={() => {
+                    setSkillsMpKey("");
+                    void saveConfig({ ...config, skillsmpApiKey: "" }, true);
+                  }}
+                />
+              ) : null}
+            </View>
+          </View>
 
           <SettingsAction
             label={t("settings.checkNowLabel")}

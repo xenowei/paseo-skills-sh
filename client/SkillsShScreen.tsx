@@ -3,22 +3,24 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { usePluginState } from "./data";
+import { AddByUrlTab } from "./AddByUrlTab";
 import { DiscoverTab } from "./DiscoverTab";
 import { type MessageKey } from "./i18n";
 import { InstalledTab } from "./InstalledTab";
 import { KitProvider, useKit } from "./kit";
 import { SettingsTab } from "./SettingsTab";
 
-type Tab = "discover" | "installed" | "settings";
+type Tab = "discover" | "add" | "installed" | "settings";
 
 const TABS: { id: Tab; label: MessageKey; icon: string }[] = [
   { id: "discover", label: "tab.discover", icon: "Search" },
+  { id: "add", label: "tab.add", icon: "Link" },
   { id: "installed", label: "tab.installed", icon: "Download" },
   { id: "settings", label: "tab.settings", icon: "Settings" },
 ];
 
 function resolveTab(raw?: string): Tab {
-  if (raw === "installed" || raw === "settings" || raw === "discover") return raw;
+  if (raw === "installed" || raw === "settings" || raw === "discover" || raw === "add") return raw;
   return "discover";
 }
 
@@ -38,6 +40,8 @@ export function SkillsShScreen({ theme, layout, params }: PluginScreenProps) {
         <Tabs value={tab} onChange={setTab} />
         {tab === "discover" ? (
           <DiscoverTab />
+        ) : tab === "add" ? (
+          <AddByUrlTab />
         ) : tab === "installed" ? (
           <InstalledTab />
         ) : (
