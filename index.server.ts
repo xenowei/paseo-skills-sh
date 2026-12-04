@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
+  addFromGithubUrlRpc,
   checkUpdatesRpc,
   completePathRpc,
   configWriteRpc,
   downloadRpc,
+  inspectGithubUrlRpc,
   type InstalledSkill,
   previewRpc,
   readLocalSkillRpc,
@@ -17,7 +19,10 @@ import {
   updateSkillsRpc,
 } from "./shared/contracts";
 import {
+  type DownloadedSkillPayload,
+  downloadGithubUrl,
   downloadSkill,
+  inspectGithubUrl,
   previewRemoteSkill,
   readLocalSkillMarkdown,
   safeDeleteSkillDir,
@@ -43,6 +48,56 @@ export default function contribute(server: PluginServerContext) {
   });
 
   scheduler.start();
+
+  /**
+   * Writes the install record for a freshly copied skill. Shared by the catalog download and
+   * the GitHub-URL add so both paths keep identical tracking (branch, subpath, SHAs).
+   */
+  async function recordDownloadedSkill(
+    payload: DownloadedSkillPayload,
+    autoUpdate: InstalledSkill["autoUpdate"],
+    installs?: number,
+  ): Promise<InstalledSkill> {
+    const now = new Date().toISOString();
+    const existingList = await store.readInstalled();
+    const existing = existingList.find(
+      (item) =>
+        item.localDir === payload.localDir ||
+        (item.source === payload.source &&
+          item.skillId === payload.skillId &&
+          item.targetRoot === payload.targetRoot),
+    );
+
+    const record: InstalledSkill = {
+      id: existing?.id ?? randomUUID(),
+      source: payload.source,
+      skillId: payload.skillId,
+      name: payload.name,
+      description: payload.description,
+      installs: installs ?? existing?.installs,
+      branch: payload.branch,
+      subpath: payload.subpath,
+      commitSha: payload.commitSha,
+      treeSha: payload.treeSha,
+      checkedRepoSha: payload.commitSha,
+      targetRoot: payload.targetRoot,
+      dirName: payload.dirName,
+      localDir: payload.localDir,
+      autoUpdate,
+      installedAt: existing?.installedAt ?? now,
+      updatedAt: now,
+      lastCheckedAt: now,
+      updateStatus: "up_to_date",
+      availableCommitSha: null,
+      availableTreeSha: null,
+      lastError: null,
+      lastNotifiedRef: null,
+    };
+
+    await store.ensureTargetDirRegistered(payload.targetRoot);
+    await store.upsertInstalled(record);
+    return record;
+  }
 
   server.handle(stateReadRpc, async () => {
     await store.reconcileDiskStatus().catch(() => undefined);
@@ -87,6 +142,37 @@ export default function contribute(server: PluginServerContext) {
     return { body, truncated, localDir: skill.localDir };
   });
 
+  server.handle(inspectGithubUrlRpc, async ({ url }) => {
+    const { target, body } = await inspectGithubUrl(url);
+    return {
+      target,
+      treeSha: "",
+      body,
+      truncated: Buffer.byteLength(body, "utf8") >= 256 * 1024,
+      repoUrl: `https://github.com/${target.source}/tree/${encodeURIComponent(target.branch)}${
+        target.subpath === "." ? "" : `/${target.subpath}`
+      }`,
+    };
+  });
+
+  server.handle(addFromGithubUrlRpc, async (input) => {
+    const result = await downloadGithubUrl(
+      {
+        url: input.url,
+        targetDir: input.targetDir,
+        dirName: input.dirName,
+        overwrite: input.overwrite,
+      },
+      home,
+    );
+    if (result.outcome.status === "exists") {
+      return result.outcome;
+    }
+    const record = await recordDownloadedSkill(result.outcome.payload, input.autoUpdate);
+    const snapshot = await store.readSnapshot();
+    return { status: "downloaded" as const, skill: record, snapshot };
+  });
+
   server.handle(downloadRpc, async (input) => {
     const result = await downloadSkill(
       {
@@ -104,44 +190,7 @@ export default function contribute(server: PluginServerContext) {
       return result;
     }
 
-    const now = new Date().toISOString();
-    const existingList = await store.readInstalled();
-    const existing = existingList.find(
-      (item) =>
-        item.localDir === result.payload.localDir ||
-        (item.source === result.payload.source &&
-          item.skillId === result.payload.skillId &&
-          item.targetRoot === result.payload.targetRoot),
-    );
-
-    const record: InstalledSkill = {
-      id: existing?.id ?? randomUUID(),
-      source: result.payload.source,
-      skillId: result.payload.skillId,
-      name: result.payload.name,
-      description: result.payload.description,
-      installs: input.installs ?? existing?.installs,
-      branch: result.payload.branch,
-      subpath: result.payload.subpath,
-      commitSha: result.payload.commitSha,
-      treeSha: result.payload.treeSha,
-      checkedRepoSha: result.payload.commitSha,
-      targetRoot: result.payload.targetRoot,
-      dirName: result.payload.dirName,
-      localDir: result.payload.localDir,
-      autoUpdate: input.autoUpdate,
-      installedAt: existing?.installedAt ?? now,
-      updatedAt: now,
-      lastCheckedAt: now,
-      updateStatus: "up_to_date",
-      availableCommitSha: null,
-      availableTreeSha: null,
-      lastError: null,
-      lastNotifiedRef: null,
-    };
-
-    await store.ensureTargetDirRegistered(result.payload.targetRoot);
-    await store.upsertInstalled(record);
+    const record = await recordDownloadedSkill(result.payload, input.autoUpdate, input.installs);
     const snapshot = await store.readSnapshot();
 
     return {

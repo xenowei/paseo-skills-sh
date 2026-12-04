@@ -129,6 +129,18 @@ export const previewSkillResultSchema = z.object({
 });
 export type PreviewSkillResult = z.infer<typeof previewSkillResultSchema>;
 
+export const githubSkillTargetSchema = z.object({
+  source: z.string(),
+  branch: z.string(),
+  ref: z.string(),
+  commitSha: z.string(),
+  subpath: z.string(),
+  dirName: z.string(),
+  name: z.string(),
+  description: z.string(),
+});
+export type GithubSkillTarget = z.infer<typeof githubSkillTargetSchema>;
+
 export const downloadResultSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("downloaded"),
@@ -210,6 +222,32 @@ export const downloadRpc = defineRpc({
     skillId: z.string(),
     name: z.string().optional(),
     installs: z.number().int().nonnegative().optional(),
+    targetDir: z.string().min(1),
+    dirName: z.string().optional(),
+    overwrite: z.boolean().default(false),
+    autoUpdate: autoUpdateModeSchema.default("inherit"),
+  }),
+  output: downloadResultSchema,
+});
+
+export const inspectGithubUrlRpc = defineRpc({
+  name: "skills_sh.github_url.inspect",
+  input: z.object({
+    url: z.string().min(1).max(2048),
+  }),
+  output: z.object({
+    target: githubSkillTargetSchema,
+    treeSha: z.string(),
+    body: z.string(),
+    truncated: z.boolean(),
+    repoUrl: z.string(),
+  }),
+});
+
+export const addFromGithubUrlRpc = defineRpc({
+  name: "skills_sh.github_url.add",
+  input: z.object({
+    url: z.string().min(1).max(2048),
     targetDir: z.string().min(1),
     dirName: z.string().optional(),
     overwrite: z.boolean().default(false),

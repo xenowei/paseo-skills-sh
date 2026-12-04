@@ -18,11 +18,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import {
+  type GithubSkillTarget,
   isSafeDirName,
   isValidGithubSource,
   sanitizeDirName,
 } from "../shared/contracts";
 import { expandPath } from "./path-complete";
+import { resolveGithubSkillTarget, type ResolveGithubTargetDeps } from "./github-url";
 
 const execFileAsync = promisify(execFile);
 
@@ -1034,5 +1036,145 @@ export async function readLocalSkillMarkdown(
     };
   } finally {
     await handle.close();
+  }
+}
+
+/**
+ * Lists branch and tag names of a repository without cloning it.
+ */
+export async function listRemoteRefs(
+  source: string,
+  env?: GitSkillEnv,
+): Promise<{ branches: string[]; tags: string[] }> {
+  const repoUrl = resolveRepoUrl(source, env);
+  const timeoutMs = env?.gitTimeoutMs ?? DEFAULT_GIT_TIMEOUT_MS;
+  const out = await runGit(["ls-remote", "--heads", "--tags", repoUrl], { timeoutMs });
+  const branches: string[] = [];
+  const tags: string[] = [];
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^[0-9a-f]{40,}\s+refs\/(heads|tags)\/(.+?)(\^\{\})?$/i.exec(line.trim());
+    if (!m) continue;
+    const [, kind, name, peeled] = m;
+    if (peeled) continue;
+    if (kind === "heads") {
+      if (!branches.includes(name)) branches.push(name);
+    } else if (!tags.includes(name)) {
+      tags.push(name);
+    }
+  }
+  return { branches, tags };
+}
+
+function depsForGithubUrl(env?: GitSkillEnv): ResolveGithubTargetDeps {
+  const fetcher = env?.fetchRawFile ?? defaultFetchRawFile;
+  return {
+    listRefs: (source) => listRemoteRefs(source, env),
+    readFile: (source, commitSha, filePath) => fetcher(source, commitSha, filePath),
+    resolveHead: (source, ref) => lsRemoteHead(source, ref || undefined, env),
+    listSkillPaths: async (source) => {
+      const tmp = await mkdtempSafe("skills-sh-url-list-");
+      try {
+        await cloneBloblessNoCheckout(source, undefined, tmp, env);
+        return await listSkillMdPaths(tmp, env?.gitTimeoutMs);
+      } finally {
+        await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+      }
+    },
+    parseName: (markdown) => parseFrontmatter(markdown),
+  };
+}
+
+/**
+ * Resolves a pasted GitHub URL (repository, folder, or SKILL.md) into a verifiable target.
+ */
+export async function inspectGithubUrl(
+  url: string,
+  env?: GitSkillEnv,
+): Promise<{ target: GithubSkillTarget; body: string }> {
+  return resolveGithubSkillTarget(url, depsForGithubUrl(env));
+}
+
+/**
+ * Downloads the skill a pasted GitHub URL points at, pinning the exact ref and subpath from
+ * the URL instead of rediscovering them by name.
+ */
+export async function downloadGithubUrl(
+  input: {
+    url: string;
+    targetDir: string;
+    dirName?: string;
+    overwrite: boolean;
+  },
+  home: string,
+  env?: GitSkillEnv,
+): Promise<{ target: GithubSkillTarget; outcome: DownloadSkillOutcome }> {
+  const { target } = await inspectGithubUrl(input.url, env);
+  const targetRootExpanded = expandPath(input.targetDir, home);
+  if (!targetRootExpanded) {
+    throw new Error(
+      `Target directory must be an absolute path or start with "~/": "${input.targetDir}"`,
+    );
+  }
+  const chosenDirName = input.dirName?.trim() ? input.dirName.trim() : target.dirName;
+  if (!isSafeDirName(chosenDirName)) {
+    throw new Error(`Invalid folder name: "${chosenDirName}"`);
+  }
+  const candidateLocalDir = join(targetRootExpanded, chosenDirName);
+  if (!input.overwrite) {
+    const exists = await lstat(candidateLocalDir).then(() => true).catch(() => false);
+    if (exists) {
+      return {
+        target,
+        outcome: {
+          status: "exists",
+          targetDir: input.targetDir.trim(),
+          dirName: chosenDirName,
+          localDir: candidateLocalDir,
+        },
+      };
+    }
+  }
+
+  const tmpDir = await mkdtempSafe("skills-sh-url-dl-");
+  try {
+    await cloneBloblessNoCheckout(target.source, target.branch, tmpDir, env);
+    await checkoutSubpath(tmpDir, target.subpath, env?.gitTimeoutMs);
+    const srcSubDir = target.subpath === "." ? tmpDir : join(tmpDir, target.subpath);
+    const copied = await copyCleanSubpathAtomic(srcSubDir, targetRootExpanded, chosenDirName, {
+      overwrite: input.overwrite,
+    });
+    if (copied.status === "exists") {
+      return {
+        target,
+        outcome: {
+          status: "exists",
+          targetDir: input.targetDir.trim(),
+          dirName: chosenDirName,
+          localDir: copied.localDir,
+        },
+      };
+    }
+    const treeSha = (await treeShaForSubpath(tmpDir, target.subpath, env?.gitTimeoutMs)) ?? "";
+    return {
+      target,
+      outcome: {
+        status: "downloaded",
+        payload: {
+          source: target.source,
+          skillId: target.dirName,
+          name: target.name,
+          description: target.description,
+          branch: target.branch,
+          subpath: target.subpath,
+          commitSha: target.commitSha,
+          treeSha,
+          targetRoot: input.targetDir.trim(),
+          dirName: chosenDirName,
+          localDir: copied.localDir,
+        },
+      },
+    };
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
