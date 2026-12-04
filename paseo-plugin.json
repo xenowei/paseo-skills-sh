@@ -1,0 +1,16 @@
+{
+  "id": "skills-sh",
+  "name": "Skills.sh",
+  "description": "Search skills.sh, download skills into custom directories with tracked Git metadata, and watch for upstream updates.",
+  "icon": "assets/icon.png",
+  "translations": {
+    "zh-CN": {
+      "name": "Skills.sh",
+      "description": "搜索 skills.sh、下载 Skill 到自定义目录（可配合 Skill Hub），记录源仓库、子路径与 commit SHA，并定时检查上游更新。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.18.2"
+  }
+}
