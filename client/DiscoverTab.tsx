@@ -213,7 +213,9 @@ export function DiscoverTab() {
             value={inputText}
             onChangeText={setInputText}
             onSubmitEditing={() => setDebouncedQuery(inputText.trim())}
-            placeholder={t("discover.placeholder")}
+            placeholder={
+              origin === "skillsmp" ? t("discover.placeholderMp") : t("discover.placeholder")
+            }
             placeholderTextColor={colors.foregroundMuted}
             autoCapitalize="none"
             autoCorrect={false}
@@ -514,11 +516,14 @@ export function DiscoverTab() {
                 </Pressable>
 
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                  <ExternalLink href={previewQuery.data.skillsShUrl}>
-                    <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "500" }}>
-                      {t("preview.openSkillsSh")}
-                    </Text>
-                  </ExternalLink>
+                  {/* SkillsMP results have no skills.sh page, so linking there would 404. */}
+                  {previewTarget?.origin === "skillsmp" ? null : (
+                    <ExternalLink href={previewQuery.data.skillsShUrl}>
+                      <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "500" }}>
+                        {t("preview.openSkillsSh")}
+                      </Text>
+                    </ExternalLink>
+                  )}
                   <ExternalLink href={previewQuery.data.repoUrl}>
                     <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "500" }}>
                       {t("preview.openGithub")}

@@ -28,6 +28,7 @@ const en = {
   "common.inHours": "in {count}h",
 
   "discover.placeholder": "Search skills.sh (e.g. react, paseo, stitch)...",
+  "discover.placeholderMp": "Search SkillsMP (e.g. fogg, onboarding, testing)...",
   "discover.search": "Search",
   "discover.clear": "Clear search",
   "discover.trending": "Trending",
@@ -213,6 +214,7 @@ const zhCN: Record<MessageKey, string> = {
   "common.inHours": "{count} 小时后",
 
   "discover.placeholder": "搜索 skills.sh（如 react、paseo、stitch）...",
+  "discover.placeholderMp": "搜索 SkillsMP（如 fogg、onboarding、testing）...",
   "discover.search": "搜索",
   "discover.clear": "清空搜索",
   "discover.trending": "热门趋势",
