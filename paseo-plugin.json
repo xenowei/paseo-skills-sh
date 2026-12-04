@@ -9,7 +9,11 @@
       "description": "搜索 skills.sh、下载 Skill 到自定义目录（可配合 Skill Hub），记录源仓库、子路径与 commit SHA，并定时检查上游更新。"
     }
   },
-  "media": [],
+  "media": [
+    "assets/discover.png",
+    "assets/installed.png",
+    "assets/settings.png"
+  ],
   "requirements": {
     "paseo": ">=0.18.2"
   }

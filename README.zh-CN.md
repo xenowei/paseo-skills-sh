@@ -12,6 +12,12 @@
 - **定时检查更新与可选自动拉取**：插件 server 端按设定间隔先执行 `git ls-remote` 轻量检测（不依赖 GitHub REST API 配额），仅在上游有新提交时浅克隆校验；默认按子路径 `treeSha` 精准比对，支持侧边栏待更新角标、Paseo 系统通知、手动单条/一键更新及可选自动拉取。
 - **跨平台与中英双语**：遵循 Paseo React Native 跨平台组件规范，内置英文与简体中文界面。
 
+## 界面预览
+
+| 发现搜索 | 已下载与更新追踪 | 设置 |
+| --- | --- | --- |
+| ![发现搜索](assets/discover.png) | ![已下载](assets/installed.png) | ![设置](assets/settings.png) |
+
 ## 运行前提
 
 - Paseo `>=0.18.2`，且已在 **Settings -> Plugins** 中启用插件。

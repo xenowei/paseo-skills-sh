@@ -12,6 +12,12 @@ A [Paseo](https://paseo.sh) plugin for browsing and searching [skills.sh](https:
 - **Scheduled update checks & auto-pull**: Periodically checks upstream via `git ls-remote` (no GitHub REST API rate limits), clones only when `HEAD` changes, compares subpath Git tree SHAs to avoid monorepo false positives, and supports pending update badges, Paseo notifications, one-click updates, and optional auto-pull.
 - **Cross-platform & bilingual**: Built with React Native primitives and Paseo UI components for desktop, web, iOS, and Android, with English and Simplified Chinese UI.
 
+## Screenshots
+
+| Discover & Search | Installed & Updates | Settings |
+| --- | --- | --- |
+| ![Discover](assets/discover.png) | ![Installed](assets/installed.png) | ![Settings](assets/settings.png) |
+
 ## Requirements
 
 - Paseo `>=0.18.2` with plugins enabled (`Settings -> Plugins -> Enable plugins`).
