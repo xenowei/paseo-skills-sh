@@ -6,7 +6,6 @@ import {
   Icon,
   Loading,
   Markdown,
-  ScrollView,
   TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
@@ -39,8 +38,6 @@ import {
   tildify,
   useKit,
 } from "./kit";
-
-const QUICK_TAGS = ["paseo", "react", "typescript", "design", "python", "testing"] as const;
 
 /**
  * SkillsMP lists re-uploaded copies next to originals. A copy usually keeps the original
@@ -246,7 +243,7 @@ export function DiscoverTab() {
         />
       </View>
 
-      {/* Browse tabs & quick tags when not searching (skills.sh only: SkillsMP has no browse list) */}
+      {/* Browse lists (skills.sh only: SkillsMP has no browse endpoint) */}
       {activeQuery.length < 2 && origin === "skills-sh" ? (
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -261,27 +258,6 @@ export function DiscoverTab() {
               onPress={() => setBrowseKind("all-time")}
             />
           </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ flexGrow: 0 }}
-            contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-          >
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12, marginRight: 2 }}>
-              {t("discover.quickTags")}:
-            </Text>
-            {QUICK_TAGS.map((tag) => (
-              <Chip
-                key={tag}
-                label={tag}
-                active={false}
-                onPress={() => {
-                  setInputText(tag);
-                  setDebouncedQuery(tag);
-                }}
-              />
-            ))}
-          </ScrollView>
         </View>
       ) : null}
 
