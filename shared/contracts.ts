@@ -256,13 +256,16 @@ export const inspectGithubUrlRpc = defineRpc({
 export const addFromGithubUrlRpc = defineRpc({
   name: "skills_sh.github_url.add",
   input: z.object({
-    url: z.string().min(1).max(2048),
+    target: githubSkillTargetSchema,
     targetDir: z.string().min(1),
     dirName: z.string().optional(),
     overwrite: z.boolean().default(false),
     autoUpdate: autoUpdateModeSchema.default("inherit"),
   }),
-  output: downloadResultSchema,
+  output: z.discriminatedUnion("status", [
+    ...downloadResultSchema.options,
+    z.object({ status: z.literal("preview_unavailable") }),
+  ]),
 });
 
 export const checkUpdatesRpc = defineRpc({

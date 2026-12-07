@@ -14,7 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
+  downloadGithubUrl,
   downloadSkill,
+  inspectGithubUrl,
   type GitSkillEnv,
   lsRemoteHead,
   parseFrontmatter,
@@ -331,5 +333,48 @@ describe("git-skills download, preview, symlink preservation, and safety", () =>
         return true;
       },
     );
+  });
+});
+
+describe("downloadGithubUrl", () => {
+  it("installs the previewed folder and records its commit after the branch moves", async () => {
+    const subpath = "skills/example[1]";
+    const oldBody = "---\nname: Example\n---\nOriginal preview\n";
+    const { work, env } = await createLocalBareRepo({
+      [subpath + "/SKILL.md"]: oldBody,
+      "SKILL.md": "Different skill at the repository root",
+    });
+    env.fetchRawFile = async (_source, sha, path) => gitSync(["show", sha + ":" + path], work);
+    const { target } = await inspectGithubUrl("https://github.com/example/repo/tree/main/" + subpath, env);
+    const oldTree = gitSync(["rev-parse", "HEAD:" + subpath], work);
+
+    gitSync(["rm", "-r", "--", subpath], work);
+    gitSync(["commit", "-m", "Remove the previewed skill"], work);
+    gitSync(["push", "origin", "HEAD:main"], work);
+
+    const targetDir = await makeTempDir("skills-sh-url-install-");
+    const result = await downloadGithubUrl({ target, targetDir, overwrite: false }, targetDir, env);
+    assert.equal(result.status, "downloaded");
+    assert.equal(result.payload.subpath, subpath);
+    assert.equal(result.payload.commitSha, target.commitSha);
+    assert.equal(result.payload.treeSha, oldTree);
+    assert.equal(await readFile(join(result.payload.localDir, "SKILL.md"), "utf8"), oldBody);
+  });
+
+  it("requires another preview when the old commit is missing and preserves the destination", async () => {
+    const { work, env } = await createLocalBareRepo({ "SKILL.md": "Current remote skill" });
+    env.fetchRawFile = async (_source, sha, path) => gitSync(["show", sha + ":" + path], work);
+    const { target } = await inspectGithubUrl("example/repo", env);
+    const targetDir = await makeTempDir("skills-sh-url-install-");
+    const localDir = join(targetDir, target.dirName);
+    await mkdir(localDir);
+    await writeFile(join(localDir, "SKILL.md"), "Existing local skill");
+    const missingTarget = { ...target, commitSha: "1".repeat(40) };
+
+    const result = await downloadGithubUrl(
+      { target: missingTarget, targetDir, overwrite: true }, targetDir, env,
+    );
+    assert.deepEqual(result, { status: "preview_unavailable" });
+    assert.equal(await readFile(join(localDir, "SKILL.md"), "utf8"), "Existing local skill");
   });
 });

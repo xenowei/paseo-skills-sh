@@ -168,8 +168,8 @@ export default function contribute(server: PluginServerContext) {
       treeSha: "",
       body,
       truncated: Buffer.byteLength(body, "utf8") >= 256 * 1024,
-      repoUrl: `https://github.com/${target.source}/tree/${encodeURIComponent(target.branch)}${
-        target.subpath === "." ? "" : `/${target.subpath}`
+      repoUrl: `https://github.com/${target.source}/tree/${target.commitSha}${
+        target.subpath === "." ? "" : `/${target.subpath.split("/").map(encodeURIComponent).join("/")}`
       }`,
     };
   });
@@ -177,17 +177,17 @@ export default function contribute(server: PluginServerContext) {
   server.handle(addFromGithubUrlRpc, async (input) => {
     const result = await downloadGithubUrl(
       {
-        url: input.url,
+        target: input.target,
         targetDir: input.targetDir,
         dirName: input.dirName,
         overwrite: input.overwrite,
       },
       home,
     );
-    if (result.outcome.status === "exists") {
-      return result.outcome;
+    if (result.status !== "downloaded") {
+      return result;
     }
-    const record = await recordDownloadedSkill(result.outcome.payload, input.autoUpdate);
+    const record = await recordDownloadedSkill(result.payload, input.autoUpdate);
     const snapshot = await store.readSnapshot();
     return { status: "downloaded" as const, skill: record, snapshot };
   });

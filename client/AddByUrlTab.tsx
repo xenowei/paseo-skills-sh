@@ -94,6 +94,8 @@ export function AddByUrlTab() {
   }, [dirName, inspected, snapshot, targetDir]);
 
   async function runInspect() {
+    if (inspect.isPending || add.isPending) return;
+    setInspected(null);
     setErrorMsg(null);
     setExistsPrompt(null);
     try {
@@ -112,7 +114,7 @@ export function AddByUrlTab() {
   }
 
   async function submit(overwrite: boolean) {
-    if (!inspected) return;
+    if (!inspected || inspect.isPending || add.isPending) return;
     setErrorMsg(null);
     if (!looksValidTargetPath(targetDir)) {
       setErrorMsg(t("download.invalidTarget"));
@@ -125,12 +127,18 @@ export function AddByUrlTab() {
     }
     try {
       const res = await add.mutateAsync({
-        url: url.trim(),
+        target: inspected.target,
         targetDir: targetDir.trim(),
         dirName: trimmedDirName,
         overwrite,
         autoUpdate,
       });
+      if (res.status === "preview_unavailable") {
+        setInspected(null);
+        setExistsPrompt(null);
+        setErrorMsg(t("addByUrl.previewUnavailable"));
+        return;
+      }
       if (res.status === "exists") {
         setExistsPrompt(res.localDir);
         return;
@@ -180,7 +188,13 @@ export function AddByUrlTab() {
           <Icon name="Github" size={15} color={colors.foregroundMuted} />
           <TextInput
             value={url}
-            onChangeText={(next: string) => setUrl(next)}
+            editable={!inspect.isPending && !add.isPending}
+            onChangeText={(next: string) => {
+              setUrl(next);
+              setInspected(null);
+              setExistsPrompt(null);
+              setErrorMsg(null);
+            }}
             onSubmitEditing={() => void runInspect()}
             placeholder={t("addByUrl.placeholder")}
             placeholderTextColor={colors.foregroundMuted}

@@ -344,7 +344,7 @@ export async function treeShaForSubpath(
     }
   }
   try {
-    const out = await runGit(["-C", repoDir, "ls-tree", "HEAD", "--", subpath], { timeoutMs });
+    const out = await runGit(["-C", repoDir, "--literal-pathspecs", "ls-tree", "HEAD", "--", subpath], { timeoutMs });
     for (const line of out.split(/\r?\n/)) {
       const m = /^[0-9]+\s+tree\s+([0-9a-f]{40,})\t/.exec(line.trim());
       if (m) return m[1];
@@ -1146,20 +1146,29 @@ export async function inspectGithubUrl(
 }
 
 /**
- * Downloads the skill a pasted GitHub URL points at, pinning the exact ref and subpath from
- * the URL instead of rediscovering them by name.
+ * Downloads the exact commit and skill directory shown in the GitHub URL preview.
  */
 export async function downloadGithubUrl(
   input: {
-    url: string;
+    target: GithubSkillTarget;
     targetDir: string;
     dirName?: string;
     overwrite: boolean;
   },
   home: string,
   env?: GitSkillEnv,
-): Promise<{ target: GithubSkillTarget; outcome: DownloadSkillOutcome }> {
-  const { target } = await inspectGithubUrl(input.url, env);
+): Promise<DownloadSkillOutcome | { status: "preview_unavailable" }> {
+  const { target } = input;
+  const repoUrl = resolveRepoUrl(target.source, env);
+  if (!/^[0-9a-f]{40}$/.test(target.commitSha)) {
+    throw new Error("Invalid preview commit SHA.");
+  }
+  if (target.subpath !== "." && target.subpath.split("/").some(
+    (segment) => !segment || segment === "." || segment === ".." ||
+      segment.toLowerCase() === ".git" || /[\\\0]/.test(segment),
+  )) {
+    throw new Error("Invalid preview directory.");
+  }
   const targetRootExpanded = expandPath(input.targetDir, home);
   if (!targetRootExpanded) {
     throw new Error(
@@ -1175,54 +1184,59 @@ export async function downloadGithubUrl(
     const exists = await lstat(candidateLocalDir).then(() => true).catch(() => false);
     if (exists) {
       return {
-        target,
-        outcome: {
-          status: "exists",
-          targetDir: input.targetDir.trim(),
-          dirName: chosenDirName,
-          localDir: candidateLocalDir,
-        },
+        status: "exists",
+        targetDir: input.targetDir.trim(),
+        dirName: chosenDirName,
+        localDir: candidateLocalDir,
       };
     }
   }
 
   const tmpDir = await mkdtempSafe("skills-sh-url-dl-");
   try {
-    await cloneBloblessNoCheckout(target.source, target.branch, tmpDir, env);
-    await checkoutSubpath(tmpDir, target.subpath, env?.gitTimeoutMs);
+    const gitOptions = { cwd: tmpDir, timeoutMs: env?.gitTimeoutMs };
+    await runGit(["init"], gitOptions);
     const srcSubDir = target.subpath === "." ? tmpDir : join(tmpDir, target.subpath);
+    let commitSha: string;
+    let treeSha: string | null;
+    try {
+      await runGit(["fetch", "--depth=1", "--no-tags", repoUrl, target.commitSha], gitOptions);
+      commitSha = (await runGit(["rev-parse", "FETCH_HEAD^{commit}"], gitOptions)).trim();
+      if (commitSha !== target.commitSha) return { status: "preview_unavailable" };
+      await runGit(["update-ref", "--no-deref", "HEAD", commitSha], gitOptions);
+      await runGit(["--literal-pathspecs", "checkout", "HEAD", "--", target.subpath], gitOptions);
+      treeSha = await treeShaForSubpath(tmpDir, target.subpath, env?.gitTimeoutMs);
+      if (!treeSha || !(await lstat(join(srcSubDir, "SKILL.md"))).isFile()) {
+        return { status: "preview_unavailable" };
+      }
+    } catch {
+      return { status: "preview_unavailable" };
+    }
     const copied = await copyCleanSubpathAtomic(srcSubDir, targetRootExpanded, chosenDirName, {
       overwrite: input.overwrite,
     });
     if (copied.status === "exists") {
       return {
-        target,
-        outcome: {
-          status: "exists",
-          targetDir: input.targetDir.trim(),
-          dirName: chosenDirName,
-          localDir: copied.localDir,
-        },
+        status: "exists",
+        targetDir: input.targetDir.trim(),
+        dirName: chosenDirName,
+        localDir: copied.localDir,
       };
     }
-    const treeSha = (await treeShaForSubpath(tmpDir, target.subpath, env?.gitTimeoutMs)) ?? "";
     return {
-      target,
-      outcome: {
-        status: "downloaded",
-        payload: {
-          source: target.source,
-          skillId: target.dirName,
-          name: target.name,
-          description: target.description,
-          branch: target.branch,
-          subpath: target.subpath,
-          commitSha: target.commitSha,
-          treeSha,
-          targetRoot: input.targetDir.trim(),
-          dirName: chosenDirName,
-          localDir: copied.localDir,
-        },
+      status: "downloaded",
+      payload: {
+        source: target.source,
+        skillId: target.dirName,
+        name: target.name,
+        description: target.description,
+        branch: target.branch,
+        subpath: target.subpath,
+        commitSha,
+        treeSha,
+        targetRoot: input.targetDir.trim(),
+        dirName: chosenDirName,
+        localDir: copied.localDir,
       },
     };
   } finally {
