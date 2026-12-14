@@ -1,8 +1,8 @@
 {
   "name": "paseo-skills-sh",
   "private": true,
-  "version": "0.1.6",
-  "description": "Search skills.sh, download skills into custom directories with tracked Git metadata, and watch for upstream updates.",
+  "version": "0.2.0",
+  "description": "Search skills.sh and SkillsMP, download skills with tracked Git metadata, add GitHub folders by URL, symlink-deploy across agents, manage Antigravity directory permissions, and watch for upstream updates.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,6 +13,7 @@
     "OVERVIEW.md",
     "OVERVIEW.*.md",
     "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
     "index.client.ts",
     "index.client.tsx",
     "index.server.ts",

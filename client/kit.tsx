@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { defineTranslations, useRpc, useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import {
   createContext,
   type ReactNode,
@@ -9,10 +9,19 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { completePathRpc } from "../shared/contracts";
 import { usePluginState, usePluginStateSync } from "./data";
 import { type Lang, resolveLang, type Translate, translator } from "./i18n";
+import { stripFrontmatter } from "./markdown";
 
 type Colors = PluginTheme["colors"];
 
@@ -114,12 +123,14 @@ export function Button({
   label,
   icon,
   tone = "default",
+  size = "sm",
   disabled,
   onPress,
 }: {
   label: string;
   icon?: string;
   tone?: Tone;
+  size?: "sm" | "md";
   disabled?: boolean;
   onPress(): void;
 }) {
@@ -141,9 +152,9 @@ export function Button({
         alignItems: "center",
         justifyContent: "center",
         gap: 6,
-        height: 30,
-        paddingHorizontal: 10,
-        borderRadius: 7,
+        height: size === "md" ? 36 : 30,
+        paddingHorizontal: size === "md" ? 12 : 10,
+        borderRadius: size === "md" ? 8 : 7,
         borderWidth: 1,
         borderColor: primary ? colors.accent : colors.border,
         backgroundColor: primary ? colors.accent : pressed ? colors.surface2 : colors.surface1,
@@ -161,17 +172,20 @@ export function Button({
 export function IconButton({
   icon,
   label,
+  size = "md",
   disabled,
   color,
   onPress,
 }: {
   icon: string;
   label: string;
+  size?: "sm" | "md";
   disabled?: boolean;
   color?: string;
   onPress(): void;
 }) {
   const { colors } = useKit();
+  const box = size === "sm" ? 24 : 30;
   return (
     <Pressable
       accessibilityRole="button"
@@ -180,8 +194,8 @@ export function IconButton({
       onPress={onPress}
       hitSlop={4}
       style={({ pressed }) => ({
-        width: 30,
-        height: 30,
+        width: box,
+        height: box,
         borderRadius: 7,
         alignItems: "center",
         justifyContent: "center",
@@ -189,8 +203,187 @@ export function IconButton({
         opacity: disabled ? 0.45 : 1,
       })}
     >
-      <Icon name={icon} size={16} color={color ?? colors.foregroundMuted} />
+      <Icon name={icon} size={size === "sm" ? 14 : 16} color={color ?? colors.foregroundMuted} />
     </Pressable>
+  );
+}
+
+export function FieldLabel({ children }: { children: string }) {
+  const { colors } = useKit();
+  return (
+    <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
+      {children}
+    </Text>
+  );
+}
+
+export function TextField({
+  value,
+  onChangeText,
+  placeholder,
+  disabled,
+  icon,
+  mono,
+  invalid,
+  secureTextEntry,
+  surface = "field",
+  size = "md",
+  clearLabel,
+  onClear,
+  onSubmitEditing,
+  returnKeyType,
+  accessibilityLabel,
+  style,
+}: {
+  value: string;
+  onChangeText(next: string): void;
+  placeholder?: string;
+  disabled?: boolean;
+  icon?: string;
+  mono?: boolean;
+  invalid?: boolean;
+  secureTextEntry?: boolean;
+  surface?: "field" | "toolbar";
+  size?: "sm" | "md";
+  clearLabel?: string;
+  onClear?(): void;
+  onSubmitEditing?(): void;
+  returnKeyType?: "search" | "done" | "go" | "send" | "default";
+  accessibilityLabel?: string;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { colors } = useKit();
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <View
+      style={[
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          borderRadius: 8,
+          borderWidth: 1,
+          borderColor: invalid ? colors.statusDanger : focused ? colors.accent : colors.border,
+          backgroundColor: surface === "toolbar" ? colors.surface1 : colors.surface2,
+          paddingHorizontal: size === "sm" ? 8 : 10,
+          height: size === "sm" ? 30 : 36,
+          gap: size === "sm" ? 6 : 8,
+        },
+        style,
+      ]}
+    >
+      {icon ? (
+        <Icon
+          name={icon}
+          size={size === "sm" ? 13 : 15}
+          color={colors.foregroundMuted}
+        />
+      ) : null}
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onSubmitEditing={onSubmitEditing}
+        editable={!disabled}
+        placeholder={placeholder}
+        placeholderTextColor={colors.foregroundMuted}
+        autoCapitalize="none"
+        autoCorrect={false}
+        secureTextEntry={secureTextEntry}
+        returnKeyType={returnKeyType}
+        accessibilityLabel={accessibilityLabel}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          color: colors.foreground,
+          fontSize: size === "sm" ? 12 : 13,
+          fontFamily: mono ? MONO : undefined,
+          paddingVertical: 0,
+        }}
+      />
+      {value && !disabled && onClear ? (
+        <IconButton
+          icon="X"
+          size={size === "sm" ? "sm" : "md"}
+          label={clearLabel ?? "Clear"}
+          onPress={onClear}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+export function MarkdownBox({
+  content,
+  title,
+  maxHeight,
+  truncatedLabel,
+}: {
+  content: string;
+  title?: string;
+  maxHeight?: number;
+  truncatedLabel?: string | null;
+}) {
+  const { colors } = useKit();
+  const body = stripFrontmatter(content);
+  const showHeader = Boolean(title || truncatedLabel);
+
+  return (
+    <View
+      style={{
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.surface1,
+        overflow: "hidden",
+      }}
+    >
+      {showHeader ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+            backgroundColor: colors.surface0,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
+            <Icon name="FileText" size={13} color={colors.foregroundMuted} />
+            {title ? (
+              <Text
+                numberOfLines={1}
+                style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}
+              >
+                {title}
+              </Text>
+            ) : null}
+          </View>
+          {truncatedLabel ? (
+            <Badge tone="warning" icon="TriangleAlert" label={truncatedLabel} />
+          ) : null}
+        </View>
+      ) : null}
+
+      {maxHeight !== undefined ? (
+        <ScrollView
+          style={{ maxHeight }}
+          contentContainerStyle={{ padding: 14 }}
+          nestedScrollEnabled
+        >
+          <Markdown>{body}</Markdown>
+        </ScrollView>
+      ) : (
+        <View style={{ padding: 14 }}>
+          <Markdown>{body}</Markdown>
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -288,10 +481,12 @@ export function Banner({
 export function Chip({
   label,
   active,
+  disabled,
   onPress,
 }: {
   label: string;
   active: boolean;
+  disabled?: boolean;
   onPress(): void;
 }) {
   const { colors } = useKit();
@@ -299,7 +494,8 @@ export function Chip({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
+      accessibilityState={{ selected: active, disabled: Boolean(disabled) }}
+      disabled={disabled}
       onPress={onPress}
       style={{
         flexDirection: "row",
@@ -311,6 +507,7 @@ export function Chip({
         borderWidth: 1,
         borderColor: active ? colors.accent : colors.border,
         backgroundColor: active ? colors.surface2 : colors.surface1,
+        opacity: disabled ? 0.5 : 1,
       }}
     >
       {active ? <Icon name="Check" size={12} color={colors.accent} /> : null}
@@ -500,6 +697,47 @@ export function PathInput({
   );
 }
 
+export function baseName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+export function Checkbox({
+  checked,
+  mixed,
+  label,
+  onPress,
+}: {
+  checked: boolean;
+  mixed?: boolean;
+  label: string;
+  onPress(): void;
+}) {
+  const { colors } = useKit();
+  const active = checked || mixed;
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: mixed ? "mixed" : checked }}
+      onPress={onPress}
+      hitSlop={8}
+      style={{
+        width: 18,
+        height: 18,
+        borderRadius: 5,
+        borderWidth: 1.5,
+        borderColor: active ? colors.accent : colors.border,
+        backgroundColor: active ? colors.accent : "transparent",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {checked ? <Icon name="Check" size={12} color={colors.accentForeground} /> : null}
+      {!checked && mixed ? <Icon name="Minus" size={12} color={colors.accentForeground} /> : null}
+    </Pressable>
+  );
+}
+
 export function formatInstalls(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
   if (count >= 1_000) return `${(count / 1_000).toFixed(1)}K`;
@@ -511,15 +749,7 @@ export function shortSha(sha: string | null | undefined): string {
   return sha.slice(0, 7);
 }
 
-export function tildify(path: string, home: string): string {
-  if (!home || !path) return path;
-  const normHome = home.replace(/[\\/]+$/, "");
-  if (path === normHome) return "~";
-  if (path.startsWith(`${normHome}/`) || path.startsWith(`${normHome}\\`)) {
-    return `~/${path.slice(normHome.length + 1).replace(/\\/g, "/")}`;
-  }
-  return path;
-}
+export { tildify } from "./targets";
 
 export function formatRelativeTime(iso: string | null | undefined, t: Translate): string {
   if (!iso) return t("common.never");

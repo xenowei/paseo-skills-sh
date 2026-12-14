@@ -3,15 +3,23 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
+  type AgyPermissionMode,
   type CheckerStatus,
   type ConfigWriteResult,
+  DEFAULT_DEPLOY_TARGETS,
+  type DeployTarget,
   type InstalledSkill,
   installedSkillSchema,
   type PluginConfig,
   pluginConfigSchema,
   type PluginSnapshot,
 } from "../shared/contracts";
-import { displayHomePath, readSkillHubSources, resolveUserConfigRoot } from "./path-complete";
+import {
+  displayHomePath,
+  readSkillHubConfig,
+  resolveUserConfigRoot,
+  type SkillHubConfigSnapshot,
+} from "./path-complete";
 
 const APP_DIR = "paseo-skills-sh";
 const CONFIG_FILE = "config.json";
@@ -32,6 +40,7 @@ export interface PluginStoreOptions {
   dataDir: string;
   home: string;
   readSkillHubSources?: () => Promise<string[]>;
+  readSkillHubConfig?: () => Promise<SkillHubConfigSnapshot>;
 }
 
 export interface PluginStore {
@@ -43,6 +52,8 @@ export interface PluginStore {
   readConfigState(): Promise<{ config: PluginConfig; revision: string }>;
   writeConfig(revision: string, values: unknown): Promise<ConfigWriteResult>;
   ensureTargetDirRegistered(targetDir: string): Promise<void>;
+  setAgyDirOverride(source: string, mode: AgyPermissionMode): Promise<PluginConfig>;
+  clearAgyDirOverridesForMode(mode: "read" | "write"): Promise<PluginConfig>;
   readInstalled(): Promise<InstalledSkill[]>;
   upsertInstalled(skill: InstalledSkill): Promise<InstalledSkill[]>;
   patchInstalled(
@@ -87,6 +98,15 @@ export function defaultDataDir(
   return join(resolveUserConfigRoot(home, platform, env), APP_DIR);
 }
 
+const EMPTY_HUB_CONFIG: SkillHubConfigSnapshot = { sources: [], targets: [] };
+
+function seededDeployTargets(hub: SkillHubConfigSnapshot): DeployTarget[] {
+  if (hub.targets.length > 0) {
+    return hub.targets.map((target) => ({ ...target }));
+  }
+  return DEFAULT_DEPLOY_TARGETS.map((target) => ({ ...target }));
+}
+
 /**
  * Serialized, atomic JSON store for plugin configuration and tracked skills.
  */
@@ -95,7 +115,14 @@ export function createPluginStore(options: PluginStoreOptions): PluginStore {
   const configPath = join(dataDir, CONFIG_FILE);
   const installedPath = join(dataDir, INSTALLED_FILE);
   const displayConfigPath = displayHomePath(configPath, home);
-  const loadHubSources = options.readSkillHubSources ?? (() => readSkillHubSources(home));
+  const loadHubConfig =
+    options.readSkillHubConfig ??
+    (options.readSkillHubSources
+      ? async (): Promise<SkillHubConfigSnapshot> => ({
+          sources: await options.readSkillHubSources!(),
+          targets: [],
+        })
+      : () => readSkillHubConfig(home));
 
   const listeners = new Set<(snapshot: PluginSnapshot) => void>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -139,7 +166,7 @@ export function createPluginStore(options: PluginStoreOptions): PluginStore {
     return revisionOf(raw);
   }
 
-  function normalizeConfigValues(rawValues: PluginConfig, skillHubSources: string[]): PluginConfig {
+  function normalizeConfigValues(rawValues: PluginConfig): PluginConfig {
     const targetDirs: string[] = [];
     const seen = new Set<string>();
     for (const dir of rawValues.targetDirs) {
@@ -152,39 +179,78 @@ export function createPluginStore(options: PluginStoreOptions): PluginStore {
     if (defaultTargetDir && !seen.has(defaultTargetDir)) {
       targetDirs.unshift(defaultTargetDir);
     }
-    void skillHubSources;
+
+    const deployTargets: DeployTarget[] = [];
+    const seenTargetPaths = new Set<string>();
+    const seenTargetIds = new Set<string>();
+    for (const target of rawValues.deployTargets) {
+      const id = target.id.trim();
+      const targetPath = target.path.trim();
+      if (!id || !targetPath) continue;
+      const pathKey = targetPath.replace(/[\\/]+$/, "") || targetPath;
+      if (seenTargetPaths.has(pathKey) || seenTargetIds.has(id)) continue;
+      seenTargetPaths.add(pathKey);
+      seenTargetIds.add(id);
+      deployTargets.push({
+        id,
+        name: target.name.trim(),
+        path: targetPath,
+      });
+    }
+
+    const targetDirSet = new Set(targetDirs);
+    const agyDirOverrides: Record<string, AgyPermissionMode> = {};
+    for (const [key, mode] of Object.entries(rawValues.agyDirOverrides ?? {})) {
+      const trimmedKey = key.trim();
+      if (!trimmedKey || !targetDirSet.has(trimmedKey)) continue;
+      if (rawValues.agyAutoPermission !== "off" && mode === rawValues.agyAutoPermission) continue;
+      agyDirOverrides[trimmedKey] = mode;
+    }
+
     return {
       ...rawValues,
       defaultTargetDir,
       targetDirs,
+      deployTargets,
+      agyDirOverrides,
     };
   }
 
-  async function readConfigInternal(skillHubSources: string[]): Promise<{
+  async function readConfigInternal(skillHub: SkillHubConfigSnapshot): Promise<{
     config: PluginConfig;
     revision: string;
   }> {
     const stored = await readRaw(configPath);
     if (stored.raw === null) {
       const defaults = pluginConfigSchema.parse({});
-      const seeded: PluginConfig =
-        skillHubSources.length > 0
+      const seeded: PluginConfig = {
+        ...defaults,
+        ...(skillHub.sources.length > 0
           ? {
-              ...defaults,
-              defaultTargetDir: skillHubSources[0],
-              targetDirs: [...skillHubSources],
+              defaultTargetDir: skillHub.sources[0],
+              targetDirs: [...skillHub.sources],
             }
-          : defaults;
-      return { config: seeded, revision: "missing" };
+          : {}),
+        deployTargets: seededDeployTargets(skillHub),
+      };
+      return { config: normalizeConfigValues(seeded), revision: "missing" };
     }
 
     const envelope = configEnvelopeSchema.parse(JSON.parse(stored.raw));
     if (envelope.version > STORE_VERSION) {
       throw new Error("Config was saved by a newer plugin version");
     }
+    const rawObj =
+      envelope.values && typeof envelope.values === "object" && !Array.isArray(envelope.values)
+        ? (envelope.values as Record<string, unknown>)
+        : {};
+    const hasDeployTargets = Object.prototype.hasOwnProperty.call(rawObj, "deployTargets");
     const parsed = pluginConfigSchema.parse(envelope.values ?? {});
+    const withMigratedTargets = hasDeployTargets
+      ? parsed
+      : { ...parsed, deployTargets: seededDeployTargets(skillHub) };
     return {
-      config: normalizeConfigValues(parsed, skillHubSources),
+      config: normalizeConfigValues(withMigratedTargets),
       revision: stored.revision,
     };
   }
@@ -201,9 +267,9 @@ export function createPluginStore(options: PluginStoreOptions): PluginStore {
   }
 
   async function buildSnapshotInternal(): Promise<PluginSnapshot> {
-    const skillHubSources = await loadHubSources().catch(() => []);
+    const skillHub = await loadHubConfig().catch(() => EMPTY_HUB_CONFIG);
     const [{ config, revision }, installed] = await Promise.all([
-      readConfigInternal(skillHubSources),
+      readConfigInternal(skillHub),
       readInstalledInternal(),
     ]);
     return {
@@ -211,7 +277,7 @@ export function createPluginStore(options: PluginStoreOptions): PluginStore {
       configRevision: revision,
       configPath: displayConfigPath,
       home,
-      skillHubSources,
+      skillHubSources: skillHub.sources,
       installed,
       checker: structuredClone(checker),
     };
@@ -243,8 +309,8 @@ export function createPluginStore(options: PluginStoreOptions): PluginStore {
 
     readConfigState: () =>
       serial(async () => {
-        const sources = await loadHubSources().catch(() => []);
-        return readConfigInternal(sources);
+        const skillHub = await loadHubConfig().catch(() => EMPTY_HUB_CONFIG);
+        return readConfigInternal(skillHub);
       }),
 
     writeConfig: (revision, values) =>
@@ -258,8 +324,7 @@ export function createPluginStore(options: PluginStoreOptions): PluginStore {
         }
         let parsed: PluginConfig;
         try {
-          const sources = await loadHubSources().catch(() => []);
-          parsed = normalizeConfigValues(pluginConfigSchema.parse(values), sources);
+          parsed = normalizeConfigValues(pluginConfigSchema.parse(values));
         } catch (error) {
           return { status: "invalid", error: formatError(error) };
         }
@@ -273,23 +338,88 @@ export function createPluginStore(options: PluginStoreOptions): PluginStore {
       serial(async () => {
         const trimmed = targetDir.trim();
         if (!trimmed) return;
-        const sources = await loadHubSources().catch(() => []);
-        const current = await readConfigInternal(sources);
+        const skillHub = await loadHubConfig().catch(() => EMPTY_HUB_CONFIG);
+        const current = await readConfigInternal(skillHub);
         const alreadyHas = current.config.targetDirs.includes(trimmed);
         const hasDefault = Boolean(current.config.defaultTargetDir.trim());
         if (alreadyHas && hasDefault && current.revision !== "missing") return;
-        const nextConfig = normalizeConfigValues(
-          {
-            ...current.config,
-            defaultTargetDir: hasDefault ? current.config.defaultTargetDir : trimmed,
-            targetDirs: alreadyHas
-              ? current.config.targetDirs
-              : [...current.config.targetDirs, trimmed],
-          },
-          sources,
-        );
+        const nextConfig = normalizeConfigValues({
+          ...current.config,
+          defaultTargetDir: hasDefault ? current.config.defaultTargetDir : trimmed,
+          targetDirs: alreadyHas
+            ? current.config.targetDirs
+            : [...current.config.targetDirs, trimmed],
+        });
         await writeAtomicJson(configPath, { version: STORE_VERSION, values: nextConfig });
         await emitSnapshotInternal();
+      }),
+
+    setAgyDirOverride: (source, mode) =>
+      serial(async () => {
+        const skillHub = await loadHubConfig().catch(() => EMPTY_HUB_CONFIG);
+        const current = await readConfigInternal(skillHub);
+        const trimmed = source.trim();
+        const trimmedNoSlash = trimmed.replace(/[\\/]+$/, "") || trimmed;
+        const matchedSource =
+          current.config.targetDirs.find((dir) => dir === trimmed) ??
+          current.config.targetDirs.find(
+            (dir) => (dir.replace(/[\\/]+$/, "") || dir) === trimmedNoSlash,
+          );
+        if (!matchedSource) return current.config;
+
+        const nextOverrides: Record<string, AgyPermissionMode> = {
+          ...current.config.agyDirOverrides,
+        };
+        if (current.config.agyAutoPermission === "off" || mode === current.config.agyAutoPermission) {
+          delete nextOverrides[matchedSource];
+        } else {
+          nextOverrides[matchedSource] = mode;
+        }
+
+        const prevEntries = Object.entries(current.config.agyDirOverrides);
+        const nextEntries = Object.entries(nextOverrides);
+        const sameOverrides =
+          prevEntries.length === nextEntries.length &&
+          nextEntries.every(([k, v]) => current.config.agyDirOverrides[k] === v);
+        if (sameOverrides && current.revision !== "missing") {
+          return current.config;
+        }
+
+        const nextConfig = normalizeConfigValues({
+          ...current.config,
+          agyDirOverrides: nextOverrides,
+        });
+        await writeAtomicJson(configPath, { version: STORE_VERSION, values: nextConfig });
+        await emitSnapshotInternal();
+        return nextConfig;
+      }),
+
+    clearAgyDirOverridesForMode: (mode) =>
+      serial(async () => {
+        const skillHub = await loadHubConfig().catch(() => EMPTY_HUB_CONFIG);
+        const current = await readConfigInternal(skillHub);
+        const prev = current.config.agyDirOverrides;
+        const nextOverrides: Record<string, AgyPermissionMode> = {};
+        let changed = false;
+
+        for (const [key, overrideMode] of Object.entries(prev)) {
+          const clearedByGrantAll =
+            mode === "read" ? overrideMode === "none" : overrideMode !== "write";
+          if (clearedByGrantAll) {
+            changed = true;
+          } else {
+            nextOverrides[key] = overrideMode;
+          }
+        }
+
+        if (!changed) return current.config;
+        const nextConfig = normalizeConfigValues({
+          ...current.config,
+          agyDirOverrides: nextOverrides,
+        });
+        await writeAtomicJson(configPath, { version: STORE_VERSION, values: nextConfig });
+        await emitSnapshotInternal();
+        return nextConfig;
       }),
 
     readInstalled: () => serial(readInstalledInternal),

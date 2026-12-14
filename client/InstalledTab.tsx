@@ -5,8 +5,6 @@ import {
   FlatList,
   Icon,
   Loading,
-  Markdown,
-  TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -34,9 +32,11 @@ import {
   formatFutureTime,
   formatRelativeTime,
   IconButton,
+  MarkdownBox,
   MONO,
   Sheet,
   shortSha,
+  TextField,
   tildify,
   useKit,
 } from "./kit";
@@ -275,34 +275,17 @@ export function InstalledTab() {
           </View>
 
           {installed.length > 3 ? (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface1,
-                paddingHorizontal: 8,
-                minHeight: 32,
-                minWidth: compact ? undefined : 220,
-                gap: 6,
-              }}
-            >
-              <Icon name="Search" size={14} color={colors.foregroundMuted} />
-              <TextInput
-                value={searchText}
-                onChangeText={setSearchText}
-                placeholder={t("installed.filterPlaceholder")}
-                placeholderTextColor={colors.foregroundMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={{ flex: 1, color: colors.foreground, fontSize: 12, paddingVertical: 4 }}
-              />
-              {searchText ? (
-                <IconButton icon="X" label={t("discover.clear")} onPress={() => setSearchText("")} />
-              ) : null}
-            </View>
+            <TextField
+              surface="toolbar"
+              size="sm"
+              icon="Search"
+              value={searchText}
+              onChangeText={setSearchText}
+              placeholder={t("installed.filterPlaceholder")}
+              clearLabel={t("discover.clear")}
+              onClear={() => setSearchText("")}
+              style={{ minWidth: compact ? undefined : 220 }}
+            />
           ) : null}
         </View>
       ) : null}
@@ -530,17 +513,7 @@ export function InstalledTab() {
             {localDocQuery.data.truncated ? (
               <Banner tone="warning" icon="TriangleAlert" text={t("preview.truncated")} />
             ) : null}
-            <View
-              style={{
-                borderRadius: 9,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface1,
-                padding: 12,
-              }}
-            >
-              <Markdown>{localDocQuery.data.body}</Markdown>
-            </View>
+            <MarkdownBox content={localDocQuery.data.body} />
           </View>
         ) : null}
       </Sheet>

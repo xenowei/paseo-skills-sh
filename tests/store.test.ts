@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { readSkillHubSources } from "../server/path-complete";
+import { readSkillHubConfig, readSkillHubSources } from "../server/path-complete";
 import { createPluginStore, defaultDataDir } from "../server/store";
-import type { InstalledSkill } from "../shared/contracts";
+import { DEFAULT_DEPLOY_TARGETS, type InstalledSkill } from "../shared/contracts";
 
 const tempDirs: string[] = [];
 
@@ -131,5 +131,127 @@ describe("store and Skill Hub integration", () => {
     assert.equal((await store.readInstalled()).length, 0);
     assert.ok(notifications.length >= 2);
     unsub();
+  });
+
+  it("seeds deployTargets from Skill Hub on fresh install and v0.1.6 upgrade, and preserves explicit []", async () => {
+    const home = await makeTempDir("skills-sh-hub-migrate-");
+    const hubConfigDir = join(home, ".config", "paseo-skill-hub");
+    await mkdir(hubConfigDir, { recursive: true });
+    await writeFile(
+      join(hubConfigDir, "config.json"),
+      JSON.stringify({
+        version: 2,
+        values: {
+          sources: ["/Users/demo/Skills"],
+          targets: [
+            { id: "shared", name: "", path: "~/.agents/skills" },
+            { id: "agy", name: "Antigravity", path: "~/.gemini/config/skills" },
+          ],
+        },
+      }),
+      "utf8",
+    );
+
+    const hub = await readSkillHubConfig(home, "darwin", {});
+    assert.equal(hub.targets.length, 2);
+    assert.equal(hub.targets[1]?.path, "~/.gemini/config/skills");
+
+    const dataDir = defaultDataDir(home, "darwin", {});
+    const store = createPluginStore({
+      dataDir,
+      home,
+      readSkillHubConfig: () => readSkillHubConfig(home, "darwin", {}),
+    });
+
+    const freshSnap = await store.readSnapshot();
+    assert.deepEqual(freshSnap.config.deployTargets, hub.targets);
+
+    // Simulate an existing v0.1.6 config.json saved without `deployTargets`.
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(
+      join(dataDir, "config.json"),
+      JSON.stringify({
+        version: 1,
+        values: {
+          defaultTargetDir: "/Users/demo/Skills",
+          targetDirs: ["/Users/demo/Skills"],
+          checkIntervalMinutes: 60,
+          autoPull: true,
+          trackMode: "subpath",
+          notifyOnUpdate: true,
+          language: "system",
+        },
+      }),
+      "utf8",
+    );
+
+    const upgradedSnap = await store.readSnapshot();
+    assert.deepEqual(upgradedSnap.config.deployTargets, hub.targets);
+
+    // Explicitly saving empty deployTargets must be preserved and NOT re-seeded.
+    const saved = await store.writeConfig(upgradedSnap.configRevision, {
+      ...upgradedSnap.config,
+      deployTargets: [],
+    });
+    assert.equal(saved.status, "saved");
+    if (saved.status !== "saved") throw new Error("expected saved");
+    assert.deepEqual(saved.snapshot.config.deployTargets, []);
+
+    const reloaded = await createPluginStore({
+      dataDir,
+      home,
+      readSkillHubConfig: () => readSkillHubConfig(home, "darwin", {}),
+    }).readSnapshot();
+    assert.deepEqual(reloaded.config.deployTargets, []);
+
+    // Without Skill Hub targets, defaults to DEFAULT_DEPLOY_TARGETS.
+    const homeNoHub = await makeTempDir("skills-sh-no-hub-");
+    const noHubStore = createPluginStore({
+      dataDir: defaultDataDir(homeNoHub, "darwin", {}),
+      home: homeNoHub,
+      readSkillHubConfig: () => readSkillHubConfig(homeNoHub, "darwin", {}),
+    });
+    const noHubSnap = await noHubStore.readSnapshot();
+    assert.deepEqual(noHubSnap.config.deployTargets, DEFAULT_DEPLOY_TARGETS);
+  });
+
+  it("defaults agyAutoPermission to read, prunes redundant/stale overrides, and persists override updates", async () => {
+    const home = await makeTempDir("skills-sh-agy-store-");
+    const store = createPluginStore({
+      dataDir: defaultDataDir(home, "darwin", {}),
+      home,
+      readSkillHubConfig: async () => ({ sources: [], targets: [] }),
+    });
+
+    const initial = await store.readSnapshot();
+    assert.equal(initial.config.agyAutoPermission, "read");
+    assert.deepEqual(initial.config.agyDirOverrides, {});
+
+    const dirA = join(home, "SkillsA");
+    const dirB = join(home, "SkillsB");
+    const saved = await store.writeConfig(initial.configRevision, {
+      ...initial.config,
+      defaultTargetDir: dirA,
+      targetDirs: [dirA, dirB],
+      agyAutoPermission: "read",
+      agyDirOverrides: {
+        [dirA]: "read", // redundant with auto policy -> pruned
+        [dirB]: "none", // preserved
+        "/stale/not-configured": "write", // pruned
+      },
+    });
+    assert.equal(saved.status, "saved");
+    if (saved.status !== "saved") throw new Error("expected saved");
+    assert.deepEqual(saved.snapshot.config.agyDirOverrides, { [dirB]: "none" });
+
+    // setAgyDirOverride records differing mode and clears matching mode
+    const afterSetWrite = await store.setAgyDirOverride(dirA, "write");
+    assert.deepEqual(afterSetWrite.agyDirOverrides, { [dirB]: "none", [dirA]: "write" });
+
+    const afterClearNone = await store.clearAgyDirOverridesForMode("read");
+    assert.deepEqual(afterClearNone.agyDirOverrides, { [dirA]: "write" });
+
+    const afterResetA = await store.setAgyDirOverride(dirA, "read");
+    assert.deepEqual(afterResetA.agyDirOverrides, {});
   });
 });

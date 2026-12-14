@@ -5,8 +5,6 @@ import {
   FlatList,
   Icon,
   Loading,
-  Markdown,
-  TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -29,12 +27,14 @@ import {
   Button,
   Chip,
   EmptyState,
+  FieldLabel,
   formatInstalls,
-  IconButton,
+  MarkdownBox,
   MONO,
   PathInput,
   Sheet,
   shortSha,
+  TextField,
   tildify,
   useKit,
 } from "./kit";
@@ -139,14 +139,13 @@ export function DiscoverTab() {
 
   const snapshot = state.data;
   const quickPickDirs = useMemo(() => {
-    const all: { path: string; isSkillHub: boolean }[] = [];
+    const all: string[] = [];
     const seen = new Set<string>();
-    const hubSet = new Set(snapshot?.skillHubSources ?? []);
     const add = (raw: string) => {
       const trimmed = raw.trim();
       if (!trimmed || seen.has(trimmed)) return;
       seen.add(trimmed);
-      all.push({ path: trimmed, isSkillHub: hubSet.has(trimmed) });
+      all.push(trimmed);
     };
     if (snapshot?.config.defaultTargetDir) add(snapshot.config.defaultTargetDir);
     for (const dir of snapshot?.config.targetDirs ?? []) add(dir);
@@ -190,52 +189,26 @@ export function DiscoverTab() {
           flexWrap: compact ? "wrap" : "nowrap",
         }}
       >
-        <View
-          style={{
-            flex: 1,
-            minWidth: 200,
-            flexDirection: "row",
-            alignItems: "center",
-            borderRadius: 8,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: colors.surface1,
-            paddingHorizontal: 10,
-            minHeight: 36,
-            gap: 8,
+        <TextField
+          surface="toolbar"
+          size="md"
+          icon="Search"
+          value={inputText}
+          onChangeText={setInputText}
+          onSubmitEditing={() => setDebouncedQuery(inputText.trim())}
+          placeholder={
+            origin === "skillsmp" ? t("discover.placeholderMp") : t("discover.placeholder")
+          }
+          returnKeyType="search"
+          clearLabel={t("discover.clear")}
+          onClear={() => {
+            setInputText("");
+            setDebouncedQuery("");
           }}
-        >
-          <Icon name="Search" size={15} color={colors.foregroundMuted} />
-          <TextInput
-            value={inputText}
-            onChangeText={setInputText}
-            onSubmitEditing={() => setDebouncedQuery(inputText.trim())}
-            placeholder={
-              origin === "skillsmp" ? t("discover.placeholderMp") : t("discover.placeholder")
-            }
-            placeholderTextColor={colors.foregroundMuted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-            style={{
-              flex: 1,
-              color: colors.foreground,
-              fontSize: 13,
-              paddingVertical: 6,
-            }}
-          />
-          {inputText ? (
-            <IconButton
-              icon="X"
-              label={t("discover.clear")}
-              onPress={() => {
-                setInputText("");
-                setDebouncedQuery("");
-              }}
-            />
-          ) : null}
-        </View>
+          style={{ flex: 1, minWidth: 200 }}
+        />
         <Button
+          size="md"
           icon="Search"
           tone="primary"
           label={t("discover.search")}
@@ -513,17 +486,7 @@ export function DiscoverTab() {
               <Banner tone="warning" icon="TriangleAlert" text={t("preview.truncated")} />
             ) : null}
 
-            <View
-              style={{
-                borderRadius: 9,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface1,
-                padding: 12,
-              }}
-            >
-              <Markdown>{previewQuery.data.body}</Markdown>
-            </View>
+            <MarkdownBox content={previewQuery.data.body} />
 
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
               <Button label={t("common.close")} onPress={() => setPreviewTarget(null)} />
@@ -590,7 +553,7 @@ function DownloadModal({
   skill: SearchSkill;
   preview?: PreviewSkillResult;
   defaultTargetDir: string;
-  quickPickDirs: { path: string; isSkillHub: boolean }[];
+  quickPickDirs: string[];
   home: string;
   defaultAutoPull: boolean;
   pending: boolean;
@@ -697,21 +660,15 @@ function DownloadModal({
         ) : (
           <>
             <View style={{ gap: 6 }}>
-              <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
-                {t("download.targetDir")}
-              </Text>
+              <FieldLabel>{t("download.targetDir")}</FieldLabel>
               {quickPickDirs.length > 0 ? (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  {quickPickDirs.map((item) => (
+                  {quickPickDirs.map((dir) => (
                     <Chip
-                      key={item.path}
-                      label={
-                        item.isSkillHub
-                          ? `${tildify(item.path, home)} · ${t("download.skillHubDetected")}`
-                          : tildify(item.path, home)
-                      }
-                      active={targetDir.trim() === item.path}
-                      onPress={() => setTargetDir(item.path)}
+                      key={dir}
+                      label={tildify(dir, home)}
+                      active={targetDir.trim() === dir}
+                      onPress={() => setTargetDir(dir)}
                     />
                   ))}
                 </View>
@@ -725,36 +682,17 @@ function DownloadModal({
             </View>
 
             <View style={{ gap: 6 }}>
-              <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
-                {t("download.dirName")}
-              </Text>
-              <View
-                style={{
-                  borderRadius: 8,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                  backgroundColor: colors.surface2,
-                  paddingHorizontal: 10,
-                  minHeight: 36,
-                  justifyContent: "center",
-                }}
-              >
-                <TextInput
-                  value={dirName}
-                  onChangeText={setDirName}
-                  editable={!pending}
-                  placeholder={t("download.dirNamePlaceholder")}
-                  placeholderTextColor={colors.foregroundMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={{
-                    color: colors.foreground,
-                    fontSize: 13,
-                    fontFamily: MONO,
-                    paddingVertical: 6,
-                  }}
-                />
-              </View>
+              <FieldLabel>{t("download.dirName")}</FieldLabel>
+              <TextField
+                surface="field"
+                size="md"
+                mono
+                value={dirName}
+                onChangeText={setDirName}
+                invalid={Boolean(dirName.trim()) && !isSafeDirName(dirName.trim())}
+                placeholder={t("download.dirNamePlaceholder")}
+                disabled={pending}
+              />
             </View>
 
             <View style={{ gap: 6 }}>
@@ -767,9 +705,7 @@ function DownloadModal({
             </View>
 
             <View style={{ gap: 6 }}>
-              <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
-                {t("download.autoUpdate")}
-              </Text>
+              <FieldLabel>{t("download.autoUpdate")}</FieldLabel>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                 {(["inherit", "always", "manual"] as const).map((mode) => (
                   <Chip

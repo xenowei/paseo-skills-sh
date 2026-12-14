@@ -108,6 +108,35 @@ description: >-
       description: "",
     });
   });
+
+  it("parses plain indented multi-line scalars and inline-start continuations", () => {
+    const blockDesc = `---
+name: fogg-behavior-model
+description:
+  Design behavior change using the B=MAP framework.
+  Use when designing onboarding flows.
+author: tester
+---
+
+# Fogg Behavior Model - B = MAP`;
+    assert.deepEqual(parseFrontmatter(blockDesc), {
+      name: "fogg-behavior-model",
+      description:
+        "Design behavior change using the B=MAP framework. Use when designing onboarding flows.",
+    });
+
+    const inlineCont = `---
+name: example-skill
+description: First line
+  second line
+---
+
+Body`;
+    assert.deepEqual(parseFrontmatter(inlineCont), {
+      name: "example-skill",
+      description: "First line second line",
+    });
+  });
 });
 
 describe("git-skills download, preview, symlink preservation, and safety", () => {

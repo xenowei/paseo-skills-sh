@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
+import type { DeployTarget } from "../shared/contracts";
 
 const APP_DIR_SKILL_HUB = "paseo-skill-hub";
 const CONFIG_FILE = "config.json";
@@ -55,6 +56,77 @@ export function resolveUserConfigRoot(
   return join(home, ".config");
 }
 
+export interface SkillHubConfigSnapshot {
+  sources: string[];
+  targets: DeployTarget[];
+}
+
+function normalizeTargetPathKey(path: string): string {
+  const trimmed = path.trim();
+  return trimmed.replace(/[\\/]+$/, "") || trimmed;
+}
+
+/**
+ * Reads configured source and target directories from the Skill Hub plugin's persistent config
+ * file (`~/.config/paseo-skill-hub/config.json`) in read-only mode. Returns empty lists if missing
+ * or invalid.
+ */
+export async function readSkillHubConfig(
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<SkillHubConfigSnapshot> {
+  const configFile = join(resolveUserConfigRoot(home, platform, env), APP_DIR_SKILL_HUB, CONFIG_FILE);
+  try {
+    const raw = await readFile(configFile, "utf8");
+    const parsed = JSON.parse(raw) as {
+      values?: {
+        sources?: unknown;
+        targets?: unknown;
+      };
+    };
+
+    const sources: string[] = [];
+    const seenSources = new Set<string>();
+    if (Array.isArray(parsed?.values?.sources)) {
+      for (const item of parsed.values.sources) {
+        if (typeof item !== "string") continue;
+        const trimmed = item.trim();
+        if (!trimmed || seenSources.has(trimmed)) continue;
+        seenSources.add(trimmed);
+        sources.push(trimmed);
+      }
+    }
+
+    const targets: DeployTarget[] = [];
+    const seenTargetPaths = new Set<string>();
+    const seenTargetIds = new Set<string>();
+    if (Array.isArray(parsed?.values?.targets)) {
+      for (const item of parsed.values.targets) {
+        if (!item || typeof item !== "object") continue;
+        const record = item as { id?: unknown; name?: unknown; path?: unknown };
+        if (typeof record.id !== "string" || typeof record.path !== "string") continue;
+        const id = record.id.trim();
+        const targetPath = record.path.trim();
+        if (!id || !targetPath) continue;
+        const pathKey = normalizeTargetPathKey(targetPath);
+        if (seenTargetPaths.has(pathKey) || seenTargetIds.has(id)) continue;
+        seenTargetPaths.add(pathKey);
+        seenTargetIds.add(id);
+        targets.push({
+          id,
+          name: typeof record.name === "string" ? record.name.trim() : "",
+          path: targetPath,
+        });
+      }
+    }
+
+    return { sources, targets };
+  } catch {
+    return { sources: [], targets: [] };
+  }
+}
+
 /**
  * Reads configured source directories from the Skill Hub plugin's persistent config file
  * (`~/.config/paseo-skill-hub/config.json`) in read-only mode. Returns `[]` if missing or invalid.
@@ -64,25 +136,8 @@ export async function readSkillHubSources(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string[]> {
-  const configFile = join(resolveUserConfigRoot(home, platform, env), APP_DIR_SKILL_HUB, CONFIG_FILE);
-  try {
-    const raw = await readFile(configFile, "utf8");
-    const parsed = JSON.parse(raw) as { values?: { sources?: unknown } };
-    const sources = parsed?.values?.sources;
-    if (!Array.isArray(sources)) return [];
-    const seen = new Set<string>();
-    const result: string[] = [];
-    for (const item of sources) {
-      if (typeof item !== "string") continue;
-      const trimmed = item.trim();
-      if (!trimmed || seen.has(trimmed)) continue;
-      seen.add(trimmed);
-      result.push(trimmed);
-    }
-    return result;
-  } catch {
-    return [];
-  }
+  const { sources } = await readSkillHubConfig(home, platform, env);
+  return sources;
 }
 
 /**
@@ -105,15 +160,19 @@ export async function completePath(input: string, home: string): Promise<string[
     return [];
   }
 
-  const dirs = entries
-    .filter((entry) => {
-      if (!entry.isDirectory()) return false;
-      if (entry.name.startsWith(".") && !prefix.startsWith(".")) return false;
-      return entry.name.toLowerCase().startsWith(prefix);
-    })
-    .map((entry) => join(parent, entry.name))
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, MAX_COMPLETIONS);
+  const dirs: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") && !prefix.startsWith(".")) continue;
+    if (!entry.name.toLowerCase().startsWith(prefix)) continue;
+    let isDir = entry.isDirectory();
+    if (!isDir && entry.isSymbolicLink()) {
+      isDir = await stat(join(parent, entry.name))
+        .then((s) => s.isDirectory())
+        .catch(() => false);
+    }
+    if (isDir) dirs.push(join(parent, entry.name));
+  }
 
-  return tilde ? dirs.map((dir) => displayHomePath(dir, home)) : dirs;
+  const limited = dirs.sort((a, b) => a.localeCompare(b)).slice(0, MAX_COMPLETIONS);
+  return tilde ? limited.map((dir) => displayHomePath(dir, home)) : limited;
 }

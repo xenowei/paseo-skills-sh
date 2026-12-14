@@ -3,12 +3,21 @@ import { homedir } from "node:os";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   addFromGithubUrlRpc,
+  agyPermissionsGrantAllRpc,
+  agyPermissionsReadRpc,
+  agyPermissionsSetRpc,
   checkUpdatesRpc,
   completePathRpc,
   configWriteRpc,
+  deployApplyRpc,
+  deployPruneRpc,
+  deployPullRpc,
+  deployReadSkillRpc,
+  deployScanRpc,
   downloadRpc,
   inspectGithubUrlRpc,
   type InstalledSkill,
+  type PluginConfig,
   previewRpc,
   readLocalSkillRpc,
   removeSkillRpc,
@@ -18,6 +27,18 @@ import {
   stateWatchSub,
   updateSkillsRpc,
 } from "./shared/contracts";
+import {
+  createAgyPermissionsManager,
+  extractFilePermissionRequest,
+  isAntigravityProvider,
+} from "./server/agy-permissions";
+import {
+  applyDeploy,
+  pruneBrokenLinks,
+  pullGitSources,
+  readSourceSkill,
+  scanDeploy,
+} from "./server/deploy";
 import {
   type DownloadedSkillPayload,
   downloadGithubUrl,
@@ -39,6 +60,7 @@ export default function contribute(server: PluginServerContext) {
     dataDir: defaultDataDir(home),
     home,
   });
+  const agyPermissions = createAgyPermissionsManager({ home });
 
   const scheduler = createUpdateScheduler({
     store,
@@ -48,7 +70,41 @@ export default function contribute(server: PluginServerContext) {
     },
   });
 
+  async function syncAgyAutoPermissions(
+    config: PluginConfig,
+    options?: { removedSources?: readonly string[]; enforceDowngrade?: boolean },
+  ): Promise<void> {
+    if (config.agyAutoPermission === "off") return;
+    try {
+      await agyPermissions.syncSources({
+        configuredSources: config.targetDirs,
+        autoMode: config.agyAutoPermission,
+        overrides: config.agyDirOverrides,
+        removedSources: options?.removedSources,
+        enforceDowngrade: options?.enforceDowngrade,
+      });
+    } catch (error) {
+      console.error("[skills-sh] failed to sync agy permissions:", error);
+    }
+  }
+
   scheduler.start();
+
+  void store
+    .readConfigState()
+    .then(({ config }) => syncAgyAutoPermissions(config))
+    .catch((error) => {
+      console.error("[skills-sh] initial agy permission sync failed:", error);
+    });
+
+  async function readConfig(): Promise<PluginConfig> {
+    try {
+      const { config } = await store.readConfigState();
+      return config;
+    } catch (error) {
+      throw new Error(`E_CONFIG: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   /**
    * Writes the install record for a freshly copied skill. Shared by the catalog download and
@@ -96,6 +152,8 @@ export default function contribute(server: PluginServerContext) {
     };
 
     await store.ensureTargetDirRegistered(payload.targetRoot);
+    const { config } = await store.readConfigState();
+    await syncAgyAutoPermissions(config);
     await store.upsertInstalled(record);
     return record;
   }
@@ -118,9 +176,27 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.handle(configWriteRpc, async ({ revision, values }) => {
+    const prevConfig = await store
+      .readConfigState()
+      .then((res) => res.config)
+      .catch(() => null);
     const result = await store.writeConfig(revision, values);
     if (result.status === "saved") {
-      scheduler.syncSchedule(result.snapshot.config.checkIntervalMinutes);
+      const nextConfig = result.snapshot.config;
+      scheduler.syncSchedule(nextConfig.checkIntervalMinutes);
+      if (nextConfig.agyAutoPermission !== "off") {
+        const nextSet = new Set(nextConfig.targetDirs);
+        const removedSources = prevConfig
+          ? prevConfig.targetDirs.filter((dir) => !nextSet.has(dir))
+          : undefined;
+        const policyChanged =
+          prevConfig !== null && prevConfig.agyAutoPermission !== nextConfig.agyAutoPermission;
+        await syncAgyAutoPermissions(nextConfig, {
+          removedSources:
+            prevConfig && prevConfig.agyAutoPermission !== "off" ? removedSources : undefined,
+          enforceDowngrade: policyChanged,
+        });
+      }
     }
     return result;
   });
@@ -258,7 +334,79 @@ export default function contribute(server: PluginServerContext) {
     completePath(path, home).then((dirs) => ({ dirs })),
   );
 
+  server.handle(deployScanRpc, async () => {
+    const config = await readConfig();
+    return scanDeploy(config.targetDirs, config.deployTargets, home);
+  });
+
+  server.handle(deployApplyRpc, async ({ ops }) => {
+    const config = await readConfig();
+    const result = await applyDeploy(config.targetDirs, config.deployTargets, ops, home);
+    const deployedAny = result.results.some((item, idx) => item.ok && ops[idx]?.action === "deploy");
+    if (deployedAny && config.agyAutoPermission !== "off") {
+      await syncAgyAutoPermissions(config);
+    }
+    return result;
+  });
+
+  server.handle(deployPruneRpc, async ({ paths }) => {
+    const config = await readConfig();
+    return pruneBrokenLinks(config.deployTargets, paths, home);
+  });
+
+  server.handle(deployReadSkillRpc, async ({ path }) => {
+    const config = await readConfig();
+    return readSourceSkill(config.targetDirs, path, home);
+  });
+
+  server.handle(deployPullRpc, async ({ sources }) => {
+    const config = await readConfig();
+    return pullGitSources(config.targetDirs, sources, home);
+  });
+
+  server.handle(agyPermissionsReadRpc, async () => {
+    const config = await readConfig();
+    return agyPermissions.readState(config.targetDirs);
+  });
+
+  server.handle(agyPermissionsSetRpc, async ({ source, mode }) => {
+    const config = await readConfig();
+    const state = await agyPermissions.setDirectoryPermission(config.targetDirs, source, mode);
+    await store.setAgyDirOverride(source, mode);
+    return state;
+  });
+
+  server.handle(agyPermissionsGrantAllRpc, async ({ mode }) => {
+    const config = await readConfig();
+    const state = await agyPermissions.grantAllMissing(config.targetDirs, mode);
+    await store.clearAgyDirOverridesForMode(mode);
+    return state;
+  });
+
+  const removePermissionHook = server.addHook("agent.permission.before", async (event, context) => {
+    if (!isAntigravityProvider(event.agent.provider)) return;
+    const extracted = extractFilePermissionRequest(event.request, event.agent.cwd);
+    if (!extracted) return;
+    const { config } = await store.readConfigState();
+    if (config.targetDirs.length === 0) return;
+    const decision = await agyPermissions.checkFileAccess(
+      config.targetDirs,
+      extracted.filePath,
+      extracted.op,
+    );
+    if (!decision.allowed) return;
+    try {
+      await context.paseo.agents.ref(event.agent.id).respondToPermission({
+        requestId: event.request.id,
+        response: { behavior: "allow" },
+      });
+    } catch {
+      // Request may already have been resolved by the user or cancelled.
+    }
+  });
+
   return () => {
+    removePermissionHook();
     scheduler.stop();
   };
 }

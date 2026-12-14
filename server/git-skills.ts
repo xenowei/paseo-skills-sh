@@ -151,8 +151,44 @@ export function parseFrontmatter(markdown: string): FrontmatterMeta {
         : blockLines.join("\n").trim();
       if (key === "name") name = joined;
       else description = joined;
+    } else if (rawVal === "") {
+      const contLines: string[] = [];
+      let j = i + 1;
+      while (j < fmLines.length) {
+        const nextLine = fmLines[j];
+        if (nextLine.trim() === "") {
+          let k = j + 1;
+          while (k < fmLines.length && fmLines[k].trim() === "") k++;
+          if (k >= fmLines.length || !/^[ \t]+\S/.test(fmLines[k])) break;
+          contLines.push("");
+          j++;
+          continue;
+        }
+        if (!/^[ \t]+\S/.test(nextLine)) break;
+        contLines.push(nextLine.trim());
+        j++;
+      }
+      i = j - 1;
+      const joined = contLines.join(" ").replace(/\s+/g, " ").trim();
+      if (key === "name") name = joined;
+      else description = joined;
     } else {
-      const val = unquoteYaml(rawVal);
+      const isQuoted =
+        (rawVal.startsWith('"') && rawVal.endsWith('"') && rawVal.length >= 2) ||
+        (rawVal.startsWith("'") && rawVal.endsWith("'") && rawVal.length >= 2);
+      let val: string;
+      if (isQuoted) {
+        val = unquoteYaml(rawVal);
+      } else {
+        const parts = [rawVal];
+        let j = i + 1;
+        while (j < fmLines.length && /^[ \t]+\S/.test(fmLines[j])) {
+          parts.push(fmLines[j].trim());
+          j++;
+        }
+        i = j - 1;
+        val = parts.join(" ");
+      }
       if (key === "name") name = val;
       else description = val;
     }

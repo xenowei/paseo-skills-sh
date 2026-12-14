@@ -21,9 +21,57 @@ export type UpdateStatus = z.infer<typeof updateStatusSchema>;
 export const CHECK_INTERVAL_OPTIONS = [0, 15, 30, 60, 360, 720, 1440] as const;
 export type CheckIntervalMinutes = (typeof CHECK_INTERVAL_OPTIONS)[number];
 
+export const deployTargetSchema = z.object({
+  id: z.string().min(1),
+  /** Optional display name; known directories get a built-in label when empty. */
+  name: z.string().default(""),
+  path: z.string(),
+});
+export type DeployTarget = z.infer<typeof deployTargetSchema>;
+
+/**
+ * Most agents read `~/.agents/skills`; Claude Code reads `~/.claude/skills`.
+ * These two defaults therefore cover Claude Code, Codex, Pi, Oh My Pi, and Antigravity.
+ */
+export const DEFAULT_DEPLOY_TARGETS: DeployTarget[] = [
+  { id: "shared", name: "", path: "~/.agents/skills" },
+  { id: "claude", name: "", path: "~/.claude/skills" },
+];
+
+/**
+ * User-level skills directories and the agents known to read them.
+ * `name` is empty for the shared directory, whose label is translated by the client.
+ */
+export const KNOWN_DEPLOY_DIRS: readonly { path: string; name: string; readers: string }[] = [
+  { path: "~/.agents/skills", name: "", readers: "Codex, Pi, Oh My Pi, Antigravity" },
+  { path: "~/.claude/skills", name: "Claude Code", readers: "Claude Code" },
+  { path: "~/.config/opencode/skills", name: "OpenCode", readers: "OpenCode" },
+  { path: "~/.copilot/skills", name: "Copilot", readers: "Copilot" },
+  { path: "~/.omp/agent/skills", name: "Oh My Pi", readers: "Oh My Pi" },
+  { path: "~/.pi/agent/skills", name: "Pi", readers: "Pi" },
+  { path: "~/.gemini/config/skills", name: "Antigravity", readers: "Antigravity" },
+];
+
+export function knownDeployDir(path: string) {
+  const normalized = path.trim().replace(/[\\/]+$/, "");
+  return KNOWN_DEPLOY_DIRS.find((dir) => dir.path === normalized);
+}
+
+/** Accepts `~`, `~/…`, POSIX absolute, and Windows absolute paths. */
+export function looksAbsolutePath(path: string): boolean {
+  return /^(~([\\/]|$)|\/|[A-Za-z]:[\\/]|\\\\)/.test(path.trim());
+}
+
+export const agyPermissionModeSchema = z.enum(["none", "read", "write"]);
+export type AgyPermissionMode = z.infer<typeof agyPermissionModeSchema>;
+
+export const agyAutoPermissionSchema = z.enum(["off", "read", "write"]);
+export type AgyAutoPermission = z.infer<typeof agyAutoPermissionSchema>;
+
 export const pluginConfigSchema = z.object({
   defaultTargetDir: z.string().default(""),
   targetDirs: z.array(z.string()).default([]),
+  deployTargets: z.array(deployTargetSchema).default(DEFAULT_DEPLOY_TARGETS),
   checkIntervalMinutes: z.number().int().min(0).max(10080).default(60),
   autoPull: z.boolean().default(false),
   trackMode: trackModeSchema.default("subpath"),
@@ -31,6 +79,10 @@ export const pluginConfigSchema = z.object({
   language: languageChoiceSchema.default("system"),
   /** Optional SkillsMP account key (sk_live_…); stored in the plugin config file. */
   skillsmpApiKey: z.string().default(""),
+  /** Automatically sync Global agy directory allow rules for configured Skill Sources. */
+  agyAutoPermission: agyAutoPermissionSchema.default("read"),
+  /** Per-source permission mode overrides when auto-sync is enabled. */
+  agyDirOverrides: z.record(z.string(), agyPermissionModeSchema).default({}),
 });
 export type PluginConfig = z.infer<typeof pluginConfigSchema>;
 
@@ -325,6 +377,195 @@ export const completePathRpc = defineRpc({
   output: z.object({
     dirs: z.array(z.string()),
   }),
+});
+
+/**
+ * Deployment state of one skill in one agent target directory, read from disk:
+ * - linked: `<target dir>/<skill dir name>` is a symlink to this skill
+ * - none: nothing exists at that path
+ * - conflict: a directory, file, or link to somewhere else occupies the path
+ * - broken: a symlink whose target no longer exists occupies the path
+ * - source: the path is the skill itself (the target dir contains the original)
+ */
+export const deployCellStateSchema = z.enum(["linked", "none", "conflict", "broken", "source"]);
+export type DeployCellState = z.infer<typeof deployCellStateSchema>;
+
+export const deployCellSchema = z.object({
+  state: deployCellStateSchema,
+  reason: z.enum(["directory", "file", "link", "error"]).optional(),
+  target: z.string().optional(),
+});
+export type DeployCell = z.infer<typeof deployCellSchema>;
+
+export const discoveredSkillSchema = z.object({
+  path: z.string(),
+  dirName: z.string(),
+  name: z.string(),
+  description: z.string(),
+  source: z.string(),
+  parent: z.string().nullable(),
+  depth: z.number(),
+  duplicate: z.boolean(),
+  cells: z.record(z.string(), deployCellSchema),
+});
+export type DiscoveredSkill = z.infer<typeof discoveredSkillSchema>;
+
+export const deployTargetStatusSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  path: z.string(),
+  dir: z.string().nullable(),
+  exists: z.boolean(),
+});
+export type DeployTargetStatus = z.infer<typeof deployTargetStatusSchema>;
+
+export const deploySourceStatusSchema = z.object({
+  path: z.string(),
+  dir: z.string().nullable(),
+  exists: z.boolean(),
+  count: z.number(),
+  gitRoot: z.string().nullable(),
+  gitBranch: z.string().nullable(),
+});
+export type DeploySourceStatus = z.infer<typeof deploySourceStatusSchema>;
+
+export const brokenLinkSchema = z.object({
+  targetId: z.string(),
+  path: z.string(),
+  target: z.string(),
+});
+export type BrokenLink = z.infer<typeof brokenLinkSchema>;
+
+export const deployScanResultSchema = z.object({
+  sources: z.array(deploySourceStatusSchema),
+  targets: z.array(deployTargetStatusSchema),
+  skills: z.array(discoveredSkillSchema),
+  broken: z.array(brokenLinkSchema),
+  truncated: z.boolean(),
+  home: z.string(),
+});
+export type DeployScanResult = z.infer<typeof deployScanResultSchema>;
+
+export const deployLinkOpSchema = z.object({
+  action: z.enum(["deploy", "undeploy"]),
+  skill: z.string(),
+  targetId: z.string(),
+});
+export type DeployLinkOp = z.infer<typeof deployLinkOpSchema>;
+
+export const MAX_DEPLOY_BATCH = 1000;
+
+export const DEPLOY_ERROR_CODES = [
+  "E_CONFIG",
+  "E_TARGET",
+  "E_TARGET_PATH",
+  "E_SKILL_PATH",
+  "E_SKILL_MISSING",
+  "E_OUTSIDE",
+  "E_NO_SKILL_MD",
+  "E_OCCUPIED",
+  "E_BROKEN",
+  "E_SOURCE",
+  "E_NOT_TARGET_DIR",
+  "E_NOT_BROKEN",
+  "E_NOT_SOURCE",
+  "E_NOT_GIT",
+] as const;
+export type DeployErrorCode = (typeof DEPLOY_ERROR_CODES)[number];
+
+export const deployScanRpc = defineRpc({
+  name: "skills_sh.deploy.scan",
+  input: z.object({}),
+  output: deployScanResultSchema,
+});
+
+export const deployApplyRpc = defineRpc({
+  name: "skills_sh.deploy.apply",
+  input: z.object({ ops: z.array(deployLinkOpSchema).max(MAX_DEPLOY_BATCH) }),
+  output: z.object({
+    results: z.array(deployLinkOpSchema.extend({ ok: z.boolean(), error: z.string().optional() })),
+  }),
+});
+
+export const deployPruneRpc = defineRpc({
+  name: "skills_sh.deploy.prune",
+  input: z.object({ paths: z.array(z.string()).max(MAX_DEPLOY_BATCH) }),
+  output: z.object({
+    removed: z.number(),
+    errors: z.array(z.object({ path: z.string(), error: z.string() })),
+  }),
+});
+
+export const deployReadSkillRpc = defineRpc({
+  name: "skills_sh.deploy.read",
+  input: z.object({ path: z.string() }),
+  output: z.object({ body: z.string(), truncated: z.boolean() }),
+});
+
+export const deployPullRpc = defineRpc({
+  name: "skills_sh.deploy.pull",
+  input: z.object({ sources: z.array(z.string()).max(100) }),
+  output: z.object({
+    results: z.array(
+      z.object({
+        source: z.string(),
+        ok: z.boolean(),
+        changed: z.boolean(),
+        message: z.string(),
+      }),
+    ),
+  }),
+});
+
+export const agyBlockedBySchema = z.object({
+  list: z.enum(["deny", "ask"]),
+  rule: z.string(),
+});
+export type AgyBlockedBy = z.infer<typeof agyBlockedBySchema>;
+
+export const agyDirPermissionSchema = z.object({
+  source: z.string(),
+  expandedPath: z.string().nullable(),
+  rulePath: z.string().nullable(),
+  exists: z.boolean(),
+  directMode: agyPermissionModeSchema,
+  effectiveMode: agyPermissionModeSchema,
+  matchedRule: z.string().nullable(),
+  blockedBy: agyBlockedBySchema.nullable(),
+  readRule: z.string().nullable(),
+  writeRule: z.string().nullable(),
+});
+export type AgyDirPermission = z.infer<typeof agyDirPermissionSchema>;
+
+export const agyPermissionsStateSchema = z.object({
+  settingsPath: z.string(),
+  settingsExists: z.boolean(),
+  error: z.string().nullable(),
+  directories: z.array(agyDirPermissionSchema),
+});
+export type AgyPermissionsState = z.infer<typeof agyPermissionsStateSchema>;
+
+export const agyPermissionsReadRpc = defineRpc({
+  name: "skills_sh.agy.permissions.read",
+  input: z.object({}),
+  output: agyPermissionsStateSchema,
+});
+
+export const agyPermissionsSetRpc = defineRpc({
+  name: "skills_sh.agy.permissions.set",
+  input: z.object({
+    source: z.string(),
+    mode: agyPermissionModeSchema,
+  }),
+  output: agyPermissionsStateSchema,
+});
+
+export const agyPermissionsGrantAllRpc = defineRpc({
+  name: "skills_sh.agy.permissions.grant_all",
+  input: z.object({
+    mode: z.enum(["read", "write"]),
+  }),
+  output: agyPermissionsStateSchema,
 });
 
 const GITHUB_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;

@@ -1,12 +1,12 @@
 {
   "id": "skills-sh",
   "name": "Skill Lib",
-  "description": "Search skills.sh and SkillsMP, download skills into custom directories with tracked Git metadata, add any GitHub folder by URL, and watch for upstream updates.",
+  "description": "Search skills.sh and SkillsMP, download skills with tracked Git metadata, add GitHub folders by URL, symlink-deploy across agents, manage Antigravity directory permissions, and watch for upstream updates.",
   "icon": "assets/icon.png",
   "translations": {
     "zh-CN": {
       "name": "Skill Lib",
-      "description": "搜索 skills.sh 与 SkillsMP，下载 Skill 到自定义目录（可配合 Skill Hub），支持直接粘贴 GitHub 地址添加 Skill，记录源仓库、分支、子路径与 commit SHA，并定时检查上游更新。"
+      "description": "搜索 skills.sh 与 SkillsMP，下载 Skill 并记录源仓库、分支、子路径与 commit SHA，支持直接粘贴 GitHub 地址添加、内置矩阵软链接分发给各 Agent、自动管理 Antigravity (agy) 目录权限，并定时检查上游更新。"
     }
   },
   "media": [
